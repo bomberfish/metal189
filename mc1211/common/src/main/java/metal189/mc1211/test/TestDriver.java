@@ -180,6 +180,7 @@ public final class TestDriver {
             }
             case "screen" -> {   // screen PAGE (the settings page, "main" included) or screen close
                 if (a[1].equals("close")) mc.setScreen(null);
+                else if (a[1].equals("options")) mc.setScreen(new net.minecraft.client.gui.screens.options.OptionsScreen(null, mc.options));
                 else mc.setScreen(metal189.mc1211.gui.SettingsScreen.page(null, a[1]));
                 return true;
             }

@@ -1,0 +1,12 @@
+# The pack with the HUD on: Xaero's Minimap over the engine's world, then its world map
+sleep 2
+config shaders true
+world hud 42 default
+waitWorld
+fly
+cmd /gamerule doDaylightCycle false
+cmd /time set 6000
+cmd /tp @p 0 100 0 -45 25
+sleep 10
+capture hud
+quit

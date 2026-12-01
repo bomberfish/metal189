@@ -3,6 +3,7 @@ key.metal189.toggle=Toggle Shaders
 key.metal189.settings=Rendering Settings
 metal189.gui.title=metal189 Rendering
 metal189.gui.button=Rendering...
+metal189.gui.shortButton=metal189...
 metal189.gui.unsupported=Unsupported
 metal189.gui.rtAvailable=hardware ray tracing
 metal189.gui.reset=Reset to Defaults

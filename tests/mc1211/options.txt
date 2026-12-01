@@ -1,0 +1,8 @@
+# Options (Sodium replaces Video Settings): the metal189 button in the top right
+sleep 2
+world options 42 flat
+waitWorld
+screen options
+sleep 2
+capture options
+quit
