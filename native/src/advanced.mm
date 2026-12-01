@@ -66,6 +66,7 @@ void advancedSetFeatures(uint32_t f) { g_features = f; }
 static id<MTLBuffer> g_lightColors = nil;
 
 void advancedSetTables(const uint8_t* materials, const uint8_t* emissions, const uint8_t* lightColors) {
+    if (g_lightColors) voxelsInvalidateLight();   // again (resource packs changed): light properties from the new table
     g_materials = [device() newBufferWithBytes:materials length:65536 options:MTLResourceStorageModeShared];
     g_emissions = [device() newBufferWithBytes:emissions length:65536 options:MTLResourceStorageModeShared];
     g_lightColors = [device() newBufferWithBytes:lightColors length:65536 * 4 options:MTLResourceStorageModeShared];
@@ -881,6 +882,9 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
     TexEntry* pbrS = g_pbrSpecular ? texture(g_pbrSpecular) : nullptr;
     if (pbrN && pbrN->tex && pbrS && pbrS->tex && g_tuning[31] > 0.5f) features |= ADV_PBR;   // tune[7].w: PBR enabled
     else features &= ~ADV_PBR;
+    // the material atlas ray-traced hits read their glow from (without PBR: bound, never read)
+    TexEntry* atlasP = texture(w.atlasTex);
+    id<MTLTexture> pbrSpec = (features & ADV_PBR) ? pbrS->tex : (atlasP && atlasP->tex ? atlasP->tex : S.t.albedo);
     // volumetric clouds are ray marched into a cloud map; blocky ones (tune[19].z, Style page) are
     // traced per pixel where the sky is shaded and need no pass of their own
     bool cloudsOn = (features & ADV_CLOUDS) != 0 && g_tuning[78] < 0.5f;
@@ -1337,6 +1341,7 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
             [e setFragmentAccelerationStructure:rts.tlas atBufferIndex:10];
             [e setFragmentBuffer:rts.instances offset:0 atIndex:11];
             [e setFragmentBuffer:g_emissions offset:0 atIndex:6];
+            [e setFragmentTexture:pbrSpec atIndex:8];
             [e setFragmentSamplerState:S.pointClamp atIndex:2];
             if (rts.resources)
                 [e useResources:rts.resources->data() count:rts.resources->size() usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
@@ -1460,6 +1465,8 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
             [te setFragmentTexture:S.t.linZ atIndex:6];
             [te setFragmentTexture:S.cloudNoise atIndex:9];
             [te setFragmentTexture:S.t.spec atIndex:10];
+            [te setFragmentTexture:pbrSpec atIndex:8];
+            [te setFragmentBuffer:g_emissions offset:0 atIndex:6];
             [te setFragmentSamplerState:S.linearClamp atIndex:1];
             [te setFragmentSamplerState:S.repeatLinear atIndex:3];
             TexEntry* atlasR = texture(w.atlasTex);
@@ -1697,6 +1704,8 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
         [e setFragmentTexture:S.t.sceneDepth atIndex:7];
         [e setFragmentTexture:cloudMap atIndex:8];
         [e setFragmentTexture:S.waveTex atIndex:9];
+        [e setFragmentTexture:pbrSpec atIndex:18];
+        [e setFragmentBuffer:g_emissions offset:0 atIndex:6];
         [e setFragmentSamplerState:S.waveSampler atIndex:4];
         [e setFragmentTexture:S.t.light atIndex:10];
         if (vox.valid) {

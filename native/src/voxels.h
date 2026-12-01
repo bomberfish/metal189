@@ -28,5 +28,7 @@ bool voxelsUpdate(M4Cmd* cb, double camX, double camY, double camZ, id<MTLTextur
                   VoxelScene& out);
 // Frees the volume (about 34 MB) while world-space reflections are not in use.
 void voxelsRelease();
+// The light colour table changed: light properties are rebuilt with it.
+void voxelsInvalidateLight();
 
 } // namespace m189

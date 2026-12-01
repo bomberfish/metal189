@@ -82,7 +82,7 @@ Intel Macs are not supported.
 | Colour Grade | Filmic | Filmic (ACES), Vibrant (muted colours lifted, warm/cool split) or Soft (gentle shoulder, pastel) |
 | Pixel-Locked Lighting | off | Shadows, smooth lighting and AO change in whole texture pixels |
 | Water Style | Smooth Waves | Smooth Waves, Pixel Waves, Vanilla Texture, Flat (still water) or Textured Waves: a preset for the settings below |
-| Waves | | Strength, size, speed, direction, alignment (crossing seas to parallel swells), swell, ripples, pixelation (off, 16 or 8 per block) |
+| Waves | | Strength, size, speed, direction, alignment (crossing seas to parallel swells), swell, ripples, pixelation (off, 8, 16, 32 or 64 per block; the caustics follow) |
 | Vanilla Texture | 0% | Texture Color (the water's colour from the texture), Texture Opacity (drawn on the surface) and Texture Normals (the animated texture's pattern shapes the surface, per texel) |
 | Shadows / Resolution / Distance | on, 4096, 112 | Sun/moon shadow map (PCF), snapped to texels |
 | Bloom / Bloom Strength | on, 100% | 6-level HDR bloom with bright-source compression |
@@ -110,6 +110,11 @@ Packs that follow the **LabPBR** convention work out of the box: `_n` textures
 F0 / metal ids, porosity/SSS, emission) next to the block textures. When no pack
 provides material textures, heuristic materials are used (foliage translucency,
 metal blocks, water, emissive blocks).
+
+Emissive textures also light their surroundings, through ray-traced GI and reflections. On
+Fabric they light them through ray-traced and coloured block light too (Emissive Textures
+Give Light): light sources take the colour of what glows in their textures, and blocks that
+glow without giving vanilla light, such as a pack's emissive ores, give some light.
 
 ## Performance
 

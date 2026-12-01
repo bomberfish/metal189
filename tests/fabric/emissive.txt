@@ -1,0 +1,41 @@
+# Pixelated caustics, and block light from a PBR pack's emissive textures (run with one
+# enabled, e.g. SPBR, whose redstone ore glows): a closed, dark room of unlit redstone ore, lit
+# only by what its texture emits
+sleep 2
+config shaders true
+config style 0
+config waterStyle 0
+world emissive 42 flat
+waitWorld
+fly
+cmd /gamerule advance_time false
+cmd /gamerule spawn_mobs false
+cmd /weather clear
+cmd /time set 6000
+cmd /fill -8 -64 -8 8 -61 8 minecraft:sand
+cmd /fill -6 -62 -6 6 -61 6 minecraft:water
+cmd /tp @p 0 -57 -7 0 50
+hud off
+sleep 8
+capture caustics_smooth
+config waterWavePixels 16
+sleep 2
+capture caustics_16
+config waterWavePixels 64
+sleep 2
+capture caustics_64
+config waterWavePixels 0
+cmd /time set 18000
+cmd /fill 20 -61 0 32 -54 12 minecraft:stone hollow
+cmd /fill 26 -61 6 26 -58 6 minecraft:redstone_ore
+cmd /fill 22 -60 4 22 -60 8 minecraft:redstone_ore
+cmd /tp @p 26 -59 1 0 15
+config rtBlockLight true
+sleep 6
+capture emissive_on
+config pbrEmissiveLight false
+sleep 4
+capture emissive_off
+config pbrEmissiveLight true
+config rtBlockLight false
+quit

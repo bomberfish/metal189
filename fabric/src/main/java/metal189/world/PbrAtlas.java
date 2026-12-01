@@ -8,6 +8,8 @@ import com.mojang.renderpearl.api.device.GpuDevice;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import metal189.backend.Mtl;
 import metal189.backend.MtlTexture;
@@ -37,8 +39,18 @@ public final class PbrAtlas {
     private static final int STRIP = 64;                 // rows per fill upload
 
     private static GpuTexture normal, specular;
+    // per sprite, what its emissive texels give: {LabPBR mean emission, r, g, b, SEUS mean
+    // emission, r, g, b} (colours linear, emission-weighted); see Materials
+    private static final Map<Identifier, float[]> EMISSIVE = new HashMap<>();
+    private static int generation;
 
     public static boolean active() { return normal != null; }
+
+    /** A sprite's emissive texels (see EMISSIVE), or null. */
+    public static float[] emissive(Identifier sprite) { return EMISSIVE.get(sprite); }
+
+    /** Changes whenever the materials are built again (resource packs reloaded). */
+    public static int generation() { return generation; }
 
     /** Tail of TextureAtlas.upload for the block atlas. */
     public static void onUpload(SpriteLoader.Preparations prep) {
@@ -52,6 +64,7 @@ public final class PbrAtlas {
 
     private static void build(SpriteLoader.Preparations prep, ResourceManager rm) {
         release();
+        generation++;
         if (!Eng.ok()) return;
         int w = prep.width(), h = prep.height(), levels = prep.mipLevel() + 1;
         GpuDevice dev = RenderSystem.getDevice();
@@ -70,6 +83,7 @@ public final class PbrAtlas {
                 }
                 write(enc, n, ni, sprite, levels, FLAT_NORMAL);
                 write(enc, s, si, sprite, levels, NO_SPECULAR);
+                if (si != null) emissiveStats(rm, name, c, si);
             } finally {
                 if (ni != null) ni.close();
                 if (si != null) si.close();
@@ -85,6 +99,7 @@ public final class PbrAtlas {
     }
 
     private static void release() {
+        EMISSIVE.clear();
         if (Eng.ok()) {
             Eng.setPbr(0, 0);
             Eng.texture(NORMAL_ID, 0L);
@@ -160,6 +175,47 @@ public final class PbrAtlas {
             }
         }
     }
+
+    /**
+     * How much a sprite glows by its _s texture, in both formats (LabPBR: alpha 1-254, 255
+     * none; SEUS: blue), and the colour of what glows: the colour texture's texels weighted
+     * by their emission. Frame 0 of animations; texels the colour texture leaves transparent
+     * do not count.
+     */
+    private static void emissiveStats(ResourceManager rm, Identifier name, SpriteContents c, NativeImage spec) {
+        NativeImage albedo = load(rm, name, "");
+        try {
+            int sw = c.width(), sh = c.height();
+            int iw = spec.getWidth(), ih = Math.min(spec.getHeight(), Math.max(1, iw * sh / Math.max(sw, 1)));
+            int aw = albedo != null ? albedo.getWidth() : 0, ah = albedo != null ? Math.min(albedo.getHeight(), Math.max(1, aw * sh / Math.max(sw, 1))) : 0;
+            double[] st = new double[8];
+            int texels = 0;
+            for (int y = 0; y < ih; y++)
+                for (int x = 0; x < iw; x++) {
+                    int col = albedo != null ? albedo.getPixel(x * aw / iw, y * ah / ih) : 0xFFFFFFFF;
+                    if ((col >>> 24) < 26) continue;
+                    texels++;
+                    int sp = spec.getPixel(x, y);
+                    int a = sp >>> 24, b = sp & 255;
+                    double lab = a < 255 ? a / 254.0 : 0.0, seus = b / 255.0;
+                    double r = lin((col >> 16) & 255), g = lin((col >> 8) & 255), bl = lin(col & 255);
+                    st[0] += lab; st[1] += lab * r; st[2] += lab * g; st[3] += lab * bl;
+                    st[4] += seus; st[5] += seus * r; st[6] += seus * g; st[7] += seus * bl;
+                }
+            if (texels == 0 || (st[0] <= 0 && st[4] <= 0)) return;
+            float[] out = new float[8];
+            for (int k = 0; k < 2; k++) {
+                double e = st[k * 4];
+                out[k * 4] = (float) (e / texels);
+                for (int i = 1; i < 4; i++) out[k * 4 + i] = e > 0 ? (float) (st[k * 4 + i] / e) : 0f;
+            }
+            EMISSIVE.put(name, out);
+        } finally {
+            if (albedo != null) albedo.close();
+        }
+    }
+
+    private static double lin(int c) { return Math.pow(c / 255.0, 2.2); }
 
     private static int abgr(int argb) {
         return (argb & 0xFF00FF00) | ((argb >> 16) & 0xFF) | ((argb & 0xFF) << 16);

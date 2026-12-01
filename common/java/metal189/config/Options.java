@@ -235,7 +235,7 @@ public final class Options {
             "waterTextureNormals"};
     private static final int[][] WATER_STYLE_VALUES = {
         {100, 0, 0, 0, 0},
-        {100, 1, 0, 0, 0},
+        {100, 16, 0, 0, 0},
         {0, 0, 100, 0, 0},
         {0, 0, 0, 0, 0},
         {35, 0, 60, 0, 100},
@@ -344,6 +344,7 @@ public final class Options {
         slider("materials", "pbrNormalStrength", S, 0, 200, 5, "%");
         slider("materials", "pbrSpecularStrength", S, 0, 200, 5, "%");
         slider("materials", "pbrEmissionStrength", S, 0, 300, 5, "%");
+        toggle("materials", "pbrEmissiveLight", S);
         named("materials", "reflections", S, 3);
         slider("materials", "roughReflections", S, 0, 100, 5, "%");
         named("materials", "roughReflectionQuality", S, 3);
@@ -367,7 +368,7 @@ public final class Options {
         slider("water", "waterWaveAlignment", S, 0, 100, 5, "%");
         slider("water", "waterWaveSwell", S, 0, 200, 5, "%");
         slider("water", "waterWaveRipples", S, 0, 200, 5, "%");
-        named("water", "waterWavePixels", S, 3);
+        numbers("water", "waterWavePixels", S, " per block", 0, 8, 16, 32, 64);
         toggle("water", "waterCalmIndoors", S);
         toggle("water", "waterRainRipples", S);
         slider("water", "waterTextureColor", S, 0, 100, 5, "%");

@@ -166,6 +166,11 @@ bool ensureLight(bool on) {
 
 } // namespace
 
+void voxelsInvalidateLight() {
+    g_lightFilled = false;   // every slot is voxelized again, with its light properties
+    g_listValid = false;
+}
+
 void voxelsRelease() {
     // command buffers in flight hold their own references
     g_tex = g_shape = g_occ = g_occSlot = nil;

@@ -74,6 +74,7 @@ public final class WorldRender implements MtlEncoder.FrameListener {
         MtlTextureView depth = (MtlTextureView) d.depthAttachment().textureView();
         if (color.texture() != mc.gameRenderer.mainRenderTarget().getColorTexture()) return false;
         Terrain.drain();
+        Materials.upload();   // again after a resource pack reload (emissive textures as block light)
         LevelRenderState level = mc.gameRenderer.gameRenderState().levelRenderState;
         CameraRenderState cam = level.cameraRenderState;
         if (!cam.initialized) return false;
@@ -194,7 +195,10 @@ public final class WorldRender implements MtlEncoder.FrameListener {
         int level = mc.player.isOnFire() ? 15 : 0;
         for (ItemStack held : new ItemStack[] {mc.player.getMainHandItem(), mc.player.getOffhandItem()}) {
             if (held.isEmpty()) continue;
-            if (held.getItem() instanceof BlockItem bi) level = Math.max(level, bi.getBlock().defaultBlockState().getLightEmission());
+            if (held.getItem() instanceof BlockItem bi) {
+                var state = bi.getBlock().defaultBlockState();
+                level = Math.max(level, Math.max(state.getLightEmission(), Materials.packLight(state)));
+            }
             else if (held.is(Items.LAVA_BUCKET)) level = Math.max(level, 15);
             else if (held.is(Items.BLAZE_ROD)) level = Math.max(level, 10);
             else if (held.is(Items.GLOWSTONE_DUST) || held.is(Items.BLAZE_POWDER)) level = Math.max(level, 8);

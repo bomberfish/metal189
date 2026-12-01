@@ -110,7 +110,7 @@ public final class Config {
     public static int waterWaveAlignment = 0;     // percent: 0 crossing seas, 100 parallel swells
     public static int waterWaveSwell = 100;       // percent: the long waves
     public static int waterWaveRipples = 100;     // percent: the short ones
-    public static int waterWavePixels = 0;        // 0 smooth, 1 16 steps per block, 2 8 steps per block
+    public static int waterWavePixels = 0;        // steps per block (0 smooth, 8, 16, 32, 64)
     public static int waterCaustics = 100;        // percent
     public static int waterTextureColor = 0;      // percent: the water's colour from the vanilla texture
     public static int waterTextureOpacity = 0;    // percent: the vanilla texture drawn on the surface
@@ -137,6 +137,7 @@ public final class Config {
     public static int pbrNormalStrength = 100;    // percent
     public static int pbrSpecularStrength = 100;
     public static int pbrEmissionStrength = 100;
+    public static boolean pbrEmissiveLight = true;   // emissive textures give block light (ray-traced and coloured)
     public static int upscaling = 0;              // MetalFX: 0 off, 1 spatial, 2 temporal, 3 denoised (macOS 26)
     public static boolean retina = false;        // the window at the display's full pixel density (Fabric; on restart)
     public static int renderScale = 67;           // percent of the output resolution the scene renders at
@@ -191,6 +192,9 @@ public final class Config {
             p.setProperty("globalIllumination", Boolean.parseBoolean(rtGi.trim()) ? "2" : "0");
         // a first start takes the default (High) profile, ray tracing included on hardware that accelerates it
         if (!f.isFile()) Options.applyProfile(Options.DEFAULT_PROFILE, platform.rtAccelerated());
+        // Pixelated Waves was 1 (16 per block) or 2 (8 per block) before version 6
+        String px = p.getProperty("waterWavePixels");
+        if (version < 6 && px != null) p.setProperty("waterWavePixels", px.trim().equals("1") ? "16" : px.trim().equals("2") ? "8" : "0");
         for (Options.Opt o : Options.all()) {
             String v = p.getProperty(o.key);
             if (v != null) o.parse(v);
@@ -222,7 +226,7 @@ public final class Config {
         }
     }
 
-    private static final int CONFIG_VERSION = 5;
+    private static final int CONFIG_VERSION = 6;
 
     private static int version(Properties p) {
         try {

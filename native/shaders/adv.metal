@@ -1644,10 +1644,28 @@ static float3 rtEntShade(constant AdvFrame& fr, instance_acceleration_structure 
 
 static float3 skyAmbient(constant AdvFrame& fr, texture2d<float> skyLut, sampler s, float3 nWorld);
 
+// What a ray-traced terrain hit glows with, as the G-buffer decides it: a light source's
+// bright texels (`gated`; GI takes the block's whole emission, as it always has) and, with a
+// resource pack's materials, its emissive texels (LabPBR _s alpha, SEUS blue), so emissive
+// textures light their surroundings through GI and glow in ray-traced reflections.
+static float rtHitEmission(constant AdvFrame& fr, device const uchar* emissions, texture2d<float> pbrS, uint state, float2 uv,
+                           float3 texRgb, bool gated) {
+    float e = float(emissions[state]) * (1.0 / 255.0);
+    if (gated) e *= smoothstep(0.35, 0.9, dot(texRgb, float3(0.299, 0.587, 0.114)));
+    if (fr.flags.x & ADV_PBR) {
+        uint2 sz = uint2(pbrS.get_width(), pbrS.get_height());
+        float4 sp = pbrS.read(min(uint2(uv * float2(sz)), sz - 1u));
+        if (PBR_TUNE.w > 0.5) e = max(e, saturate(sp.b * PBR_TUNE.z));
+        else if (sp.a > 0.0 && sp.a < 254.5 / 255.0) e = max(e, saturate(sp.a * PBR_TUNE.z));
+    }
+    return e;
+}
+
 // Shades a ray-traced terrain hit like the deferred pass does (sun with a shadow ray,
-// sky ambient, block light), used for reflections.
+// sky ambient, block light, its own glow), used for reflections.
 static float3 rtShade(constant AdvFrame& fr, instance_acceleration_structure tlas, device const RtInstance* insts,
                       texture2d<float> atlas, sampler s, texture2d<float> skyLut, sampler lin,
+                      device const uchar* emissions, texture2d<float> pbrS,
                       RtHit h, float3 o, float3 d, bool traceShadow) {
     device const BlockVertex* v = insts[h.inst].verts[h.geom];
     uint3 t = rtTri(h.prim);
@@ -1677,6 +1695,9 @@ static float3 rtShade(constant AdvFrame& fr, instance_acceleration_structure tla
     c += albedo * skyAmbient(fr, skyLut, lin, n) * lm.y * lm.y;
     c += albedo * fr.blockLight.rgb * pow(lm.x, fr.blockLight.a) * (1.0 - 0.75 * daySky);
     c += albedo * 0.004 * fr.tune[9].x;
+    ushort2 lmRaw = ushort2(v[t.x].lm);
+    uint state = uint(lmRaw.x >> 8) | (uint(lmRaw.y >> 8) << 8);
+    c += albedo * rtHitEmission(fr, emissions, pbrS, state, uv, tex.rgb, true) * 6.0;
     return c;
 }
 
@@ -1730,7 +1751,7 @@ static float4 giTraceRay(constant AdvFrame& fr, float2 px, int ray, float3 world
                          texture2d<float> skyLut, instance_acceleration_structure tlas, device const RtInstance* rtInst,
                          primitive_acceleration_structure entAs, device const RtEntVertex* entV, device const RtEntDraw* entD,
                          device const RtEntTex* entT, device const uchar* emissions, texture2d<float> atlas, sampler pointS,
-                         sampler lin) {
+                         sampler lin, texture2d<float> pbrS) {
     float2 xi = hash22(px * 0.73 + float(fr.flags.z % 1024u) * float2(5.17, 11.3) + float(ray) * float2(1.37, 2.71));
     float r = sqrt(xi.x), phi = 6.2831853 * xi.y;
     float3 dir = normalize(tx * (r * cos(phi)) + ty * (r * sin(phi)) + nWorld * sqrt(max(0.0, 1.0 - xi.x)));
@@ -1760,7 +1781,8 @@ static float4 giTraceRay(constant AdvFrame& fr, float2 px, int ray, float3 world
     float3 p0 = float3(v[t.x].pos), p1 = float3(v[t.y].pos), p2 = float3(v[t.z].pos);
     float3 n = normalize(cross(p1 - p0, p2 - p0));
     if (dot(n, dir) > 0.0) n = -n;
-    float3 albedo = toLinear(atlas.sample(pointS, uv, level(0)).rgb * col.rgb / faceShade(n));
+    float4 tex = atlas.sample(pointS, uv, level(0));
+    float3 albedo = toLinear(tex.rgb * col.rgb / faceShade(n));
     float3 p = o + dir * h.t;
     bool sunUp = fr.sunDirWorld.w > 0.0;
     float3 L = sunUp ? fr.sunDirWorld.xyz : -fr.sunDirWorld.xyz;
@@ -1773,7 +1795,7 @@ static float4 giTraceRay(constant AdvFrame& fr, float2 px, int ray, float3 world
         c += lightCol * albedo * ndl * sunGate;
     c += albedo * skyAmbient(fr, skyLut, lin, n) * lm.y * lm.y * fr.ambient.a;
     c += albedo * fr.blockLight.rgb * pow(lm.x, fr.blockLight.a) * 0.5;
-    c += albedo * float(emissions[state]) * (6.0 / 255.0);
+    c += albedo * rtHitEmission(fr, emissions, pbrS, state, uv, tex.rgb, false) * 6.0;
     return float4(c * GI_TUNE.y, 0.0);
 }
 
@@ -1791,7 +1813,7 @@ fragment float4 gi_trace_fragment(FullscreenOut in [[stage_in]], constant AdvFra
                                   device const RtEntTex* entT [[buffer(15)]],
                                   device const uchar* emissions [[buffer(6)]],
                                   texture2d<float> atlas [[texture(7)]], sampler pointS [[sampler(2)]],
-                                  sampler lin [[sampler(1)]]) {
+                                  sampler lin [[sampler(1)]], texture2d<float> pbrS [[texture(8)]]) {
     uint2 fp = min(uint2(in.position.xy) * 2u + 1u, uint2(fr.screen.xy) - 1u);
     float d = depth.read(fp);
     if (d >= 1.0) return float4(0.0);
@@ -1806,7 +1828,7 @@ fragment float4 gi_trace_fragment(FullscreenOut in [[stage_in]], constant AdvFra
     float4 sum = float4(0.0);
     int rays = clamp(int(GI_TUNE.z + 0.5), 1, 4);
     for (int ray = 0; ray < rays; ray++)
-        sum += giTraceRay(fr, in.position.xy, ray, world, eye, nWorld, tx, ty, skyLut, tlas, rtInst, entAs, entV, entD, entT, emissions, atlas, pointS, lin);
+        sum += giTraceRay(fr, in.position.xy, ray, world, eye, nWorld, tx, ty, skyLut, tlas, rtInst, entAs, entV, entD, entT, emissions, atlas, pointS, lin, pbrS);
     return sum / float(rays);
 }
 
@@ -2112,7 +2134,7 @@ fragment float4 aoblur_fragment(FullscreenOut in [[stage_in]], constant AdvFrame
 }
 
 // user settings (Pipeline.java TUNE_*)
-#define WATER_WAVES   fr.tune[0]   // x: strength, y: size, z: speed, w: pixelation (0 smooth, 1 16 and 2 8 steps per block)
+#define WATER_WAVES   fr.tune[0]   // x: strength, y: size, z: speed, w: pixelation (steps per block, 0 smooth)
 #define WATER_SURFACE fr.tune[1]   // x: reflectivity (F0), y: sun reflection, z: refraction, w: foam
 #define WATER_ABSORB  fr.tune[2]   // xyz: absorption per block, w: scattering per block
 #define WATER_COLOR   fr.tune[3]   // xyz: deep-water colour (linear), w: caustics
@@ -2594,6 +2616,7 @@ fragment float4 refl_trace_fragment(FullscreenOut in [[stage_in]],
                                     texture2d<float> gLinZ [[texture(6)]],
                                     texture3d<float> cloudNoise [[texture(9)]],
                                     texture2d<float> gSpec [[texture(10)]],
+                                    texture2d<float> pbrS [[texture(8)]], device const uchar* emissions [[buffer(6)]],
                                     sampler lin [[sampler(1)]], sampler rep [[sampler(3)]],
                                     instance_acceleration_structure tlas [[buffer(10)]],
                                     device const RtInstance* rtInst [[buffer(11)]],
@@ -2649,7 +2672,7 @@ fragment float4 refl_trace_fragment(FullscreenOut in [[stage_in]],
         if (fr.flags.x & ADV_RT_ENTITIES) eh = rtEntClosest(entAs, entV, entD, entT, o, Rrw, rh.t);
         if (eh.hit || rh.hit) {
             float3 traced = eh.hit ? rtEntShade(fr, tlas, rtInst, atlas, pointS, skyLut, lin, entV, entD, entT, eh, o, Rrw, smoothW > 0.5)
-                                   : rtShade(fr, tlas, rtInst, atlas, pointS, skyLut, lin, rh, o, Rrw, smoothW > 0.5);
+                                   : rtShade(fr, tlas, rtInst, atlas, pointS, skyLut, lin, emissions, pbrS, rh, o, Rrw, smoothW > 0.5);
             float hd = length(Rrw * (eh.hit ? eh.t : rh.t) + world);
             float hf = saturate((hd - fr.fog.x) / max(fr.fog.y - fr.fog.x, 1.0));
             sum += mix(traced, skyBase(fr, skyLut, lin, Rrw), hf * hf);
@@ -3134,6 +3157,13 @@ static WaterWaves waterWaves(constant AdvFrame& fr, texture2d<float> waveTex, sa
     return w;
 }
 
+// Pixelated Waves: a world xz (absolute) snapped to the centre of its wave pixel, so waves and
+// caustics step together; unchanged with the setting off.
+static float2 waterPixel(constant AdvFrame& fr, float2 xz) {
+    float steps = WATER_WAVES.w;
+    return steps > 0.5 ? (floor(xz * steps) + 0.5) / steps : xz;
+}
+
 // Caustics where sunlight entered the water at world xz `p` and travelled d blocks: the
 // waves' curvature (the divergence of their slope, from the two finer octaves) focuses the
 // refracted light into bright lines or spreads it. 1 + 0.25 d lap is the change in the
@@ -3143,6 +3173,7 @@ static float waterCaustics(constant AdvFrame& fr, texture2d<float> waveTex, samp
     const float e = 0.06;   // blocks
     float t = fr.params.x;
     float lap = 0.0;
+    p = waterPixel(fr, p);   // pixelated waves focus pixelated caustics
     for (int i = 0; i < 2; i++) {
         WaveOctave oc = waveOctave(fr, i);
         float L = oc.L;
@@ -3286,6 +3317,7 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], bool front [[front_faci
                                texture3d<uint> voxShape [[texture(13)]], texture3d<ushort> voxOccSlot [[texture(14)]],
                                texture2d<float> glassDepth [[texture(15)]], texture2d<float> glassColor [[texture(16)]],
                                texture3d<float> blockLightVol [[texture(17)]],
+                               texture2d<float> pbrS [[texture(18)]], device const uchar* emissions [[buffer(6)]],
                                instance_acceleration_structure tlas [[buffer(10), function_constant(ac_rt)]],
                                device const RtInstance* rtInst [[buffer(11), function_constant(ac_rt)]],
                                primitive_acceleration_structure entAs [[buffer(12), function_constant(ac_rt)]],
@@ -3321,12 +3353,10 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], bool front [[front_faci
 
     // ---- water ----
     uint wflags = uint(WATER_UNDER.z + 0.5);
-    int pixels = int(WATER_WAVES.w + 0.5);
     float time = fr.params.x;
     float dist = length(in.eye);
     float2 xzRaw = in.world.xz + fr.camera.xz;
-    float steps = pixels == 1 ? 16.0 : pixels == 2 ? 8.0 : 0.0;
-    float2 xz = steps > 0.0 ? (floor(xzRaw * steps) + 0.5) / steps : xzRaw;   // pixelated: one wave value per texel (or two)
+    float2 xz = waterPixel(fr, xzRaw);   // pixelated: one wave value per wave pixel
     bool top = abs(nWorld.y) > 0.5;
     float3 up = float3(0, nWorld.y >= 0.0 ? 1.0 : -1.0, 0);
     // flowing water: its surface slopes downhill along the flow; the waves drift with it
@@ -3462,7 +3492,7 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], bool front [[front_faci
         }
         if (eh.hit || rh.hit) {
             float3 hc = eh.hit ? rtEntShade(fr, tlas, rtInst, atlas, pointS, skyLut, lin, entV, entD, entT, eh, o, R, fres > 0.15)
-                               : rtShade(fr, tlas, rtInst, atlas, pointS, skyLut, lin, rh, o, R, fres > 0.15);
+                               : rtShade(fr, tlas, rtInst, atlas, pointS, skyLut, lin, emissions, pbrS, rh, o, R, fres > 0.15);
             float hd = length((eh.hit ? eh.t : rh.t) * R + in.world);  // distance from the camera
             float hf = saturate((hd - fr.fog.x) / max(fr.fog.y - fr.fog.x, 1.0));
             refl = mix(hc, skyBase(fr, skyLut, lin, R), hf * hf);

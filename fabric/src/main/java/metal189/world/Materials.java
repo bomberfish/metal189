@@ -3,8 +3,21 @@ package metal189.world;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import metal189.config.Config;
 import metal189.engine.Eng;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.block.BlockStateModelSet;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoublePlantBlock;
@@ -28,20 +41,34 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
  * (the id stamped into terrain vertices). The same ids as the 1.8.9 mod: 0 default, 1
  * leaves/vines, 2 water, 3 emissive, 4 metal, 5 glass, 6 lava, (7 entities), 8 plant, 9 double
  * plant lower half, 10 double plant upper half.
+ *
+ * Also the block light sources (light colour table: what ray-traced block light and coloured
+ * block light take as lights). With a resource pack's PBR materials and Emissive Textures Give
+ * Light on, they follow the pack's emissive textures: light sources take the colour of what
+ * glows in their textures, and blocks whose textures glow without giving vanilla light (an
+ * emissive ore) give a little, by how much of them glows.
  */
 public final class Materials {
     private Materials() {}
 
     private static final int SIZE = 65536;
-    private static boolean uploaded;
+    private static int builtKey = Integer.MIN_VALUE;
+    private static final byte[] PACK_LIGHT = new byte[SIZE];   // light level the pack's emissive textures give, per state
 
+    /** Builds the tables again when resource packs or the settings they depend on changed. */
     public static void upload() {
-        if (uploaded) return;
-        uploaded = true;
+        int key = Objects.hash(PbrAtlas.generation(), Config.pbr, Config.pbrFormat, Config.pbrEmissiveLight);
+        if (key == builtKey) return;
+        builtKey = key;
+        boolean pack = Config.pbr && Config.pbrEmissiveLight && PbrAtlas.active();
+        BlockStateModelSet models = pack ? Minecraft.getInstance().getModelManager().getBlockStateModelSet() : null;
+        Map<BlockStateModel, float[]> perModel = new IdentityHashMap<>();
+        java.util.Arrays.fill(PACK_LIGHT, (byte) 0);
+        int lit = 0;
         try (Arena a = Arena.ofConfined()) {
             MemorySegment mat = a.allocate(SIZE), emi = a.allocate(SIZE), col = a.allocate(SIZE * 4L);
             for (Block b : BuiltInRegistries.BLOCK) {
-                float[] c = lightColor(b);
+                float[] table = lightColor(b);
                 for (BlockState state : b.getStateDefinition().getPossibleStates()) {
                     int id = Block.getId(state);
                     if (id < 0 || id >= SIZE) continue;
@@ -49,15 +76,63 @@ public final class Materials {
                     int e = light > 0 ? Math.min(255, light * 17) : 0;
                     mat.set(ValueLayout.JAVA_BYTE, id, (byte) classify(b, state));
                     emi.set(ValueLayout.JAVA_BYTE, id, (byte) e);
-                    if (light > 0) {
+                    float[] c = table;
+                    int level = light;
+                    float[] glow = models != null ? perModel.computeIfAbsent(models.get(state), Materials::glow) : null;
+                    if (glow != null) {
+                        c = glow;
+                        // without vanilla light: a level by how much of the block glows (an
+                        // ore with a tenth of its texels glowing fully: about 6), at most 12
+                        if (light == 0) level = Math.min(12, Math.round((float) Math.sqrt(glow[3]) * 20f));
+                        if (level > 0) {
+                            PACK_LIGHT[id] = (byte) level;
+                            lit++;
+                        }
+                    }
+                    if (level > 0) {
                         long o = id * 4L;
                         for (int k = 0; k < 3; k++) col.set(ValueLayout.JAVA_BYTE, o + k, (byte) Math.round(c[k] * 255));
-                        col.set(ValueLayout.JAVA_BYTE, o + 3, (byte) e);
+                        col.set(ValueLayout.JAVA_BYTE, o + 3, (byte) Math.min(255, level * 17));
                     }
                 }
             }
             Eng.setTables(mat, emi, col);
         }
+        if (pack) metal189.backend.Mtl.LOG.info("metal189: block light from emissive textures for {} block states", lit);
+    }
+
+    /** The light level a state gives with the pack's emissive textures (0: as vanilla). */
+    public static int packLight(BlockState state) {
+        int id = Block.getId(state);
+        return id >= 0 && id < SIZE ? PACK_LIGHT[id] : 0;
+    }
+
+    /**
+     * What a model's emissive texels give, over its quads: {r, g, b (brightest channel 1),
+     * mean emission}, or null when nothing in it glows.
+     */
+    private static float[] glow(BlockStateModel model) {
+        List<BlockStateModelPart> parts = new ArrayList<>();
+        model.collectParts(RandomSource.create(42L), parts);
+        boolean seus = Config.pbrFormat == 1;
+        double e = 0, r = 0, g = 0, bl = 0;
+        int quads = 0;
+        for (BlockStateModelPart part : parts)
+            for (int d = -1; d < 6; d++)
+                for (BakedQuad q : part.getQuads(d < 0 ? null : Direction.from3DDataValue(d))) {
+                    quads++;
+                    float[] st = PbrAtlas.emissive(q.materialInfo().sprite().contents().name());
+                    if (st == null) continue;
+                    int o = seus ? 4 : 0;
+                    e += st[o];
+                    r += st[o] * st[o + 1];
+                    g += st[o] * st[o + 2];
+                    bl += st[o] * st[o + 3];
+                }
+        if (quads == 0 || e <= 1e-4) return null;
+        double m = Math.max(r, Math.max(g, bl));
+        if (m <= 0) return null;
+        return new float[] {(float) (r / m), (float) (g / m), (float) (bl / m), (float) (e / quads)};
     }
 
     /** Colour of a block's light relative to torchlight, for coloured block light. */

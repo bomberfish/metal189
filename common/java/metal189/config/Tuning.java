@@ -42,7 +42,7 @@ public final class Tuning {
     /** The tuning values for the current settings. */
     public static float[] values() {
         float[] t = new float[TUNING];
-        // waves: strength, size, speed, pixelation (0 smooth, 1 16 and 2 8 steps per block)
+        // waves: strength, size, speed, pixelation (steps per block, 0 smooth)
         t[0] = Config.waterWaveStrength / 100f;
         t[1] = Config.waterWaveSize / 100f;
         t[2] = Config.waterWaveSpeed / 100f;
