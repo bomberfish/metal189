@@ -20,7 +20,7 @@ public final class Eng {
     private static final ValueLayout P = ValueLayout.JAVA_LONG, I = ValueLayout.JAVA_INT, J = ValueLayout.JAVA_LONG;
     private static final ValueLayout A = ValueLayout.ADDRESS;
 
-    private static MethodHandle init, rtSupported, rtAccelerated, setEnabled, setFeatures, setParam, setTuning, setTables, texture;
+    private static MethodHandle init, rtSupported, rtAccelerated, setEnabled, setFeatures, setParam, setTuning, setTables, texture, setPbr;
     private static MethodHandle sectionUpload, sectionSolid, sectionDelete, render, frameDone, rtRelease;
     private static boolean ok, tried;
 
@@ -42,6 +42,7 @@ public final class Eng {
             setTuning = Mtl.downcall("mh_set_tuning", v(A, I), true);
             setTables = Mtl.downcall("mh_set_tables", v(A, A, A), false);
             texture = Mtl.downcall("mh_texture", v(I, P), false);
+            setPbr = Mtl.downcall("mh_set_pbr", v(I, I), false);
             sectionUpload = Mtl.downcall("mh_section_upload", v(I, I, P, J, I, I, I, I), false);
             sectionDelete = Mtl.downcall("mh_section_delete", v(I), false);
             sectionSolid = Mtl.downcall("mh_section_solid", v(I, P, I, I), false);
@@ -104,6 +105,11 @@ public final class Eng {
     /** A backend texture (MTLTexture) under an engine texture id; 0 forgets it. */
     public static void texture(int id, long mtlTexture) {
         try { texture.invokeExact(id, mtlTexture); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    /** The material atlases (engine texture ids, 0: none); see metal189.world.PbrAtlas. */
+    public static void setPbr(int normalTex, int specularTex) {
+        try { setPbr.invokeExact(normalTex, specularTex); } catch (Throwable t) { throw rethrow(t); }
     }
 
     public static void sectionUpload(int sid, int layer, long data, long bytes, int vertices, int ox, int oy, int oz) {

@@ -15,6 +15,7 @@
     "RenderSectionMixin",
     "SectionCompilerMixin",
     "SkyRendererMixin",
+    "TextureAtlasMixin",
     "VideoSettingsScreenMixin"
   ],
   "injectors": {

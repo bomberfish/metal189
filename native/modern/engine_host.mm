@@ -121,6 +121,9 @@ EXPORT void mh_texture(int texId, void* tex) {
     @autoreleasepool { textureExternal(texId, tex ? BORROW(id<MTLTexture>, tex) : nil); }
 }
 
+// LabPBR material atlases laid out like the block atlas, as engine texture ids (0: none).
+EXPORT void mh_set_pbr(int normalTex, int specularTex) { advancedSetPbr(normalTex, specularTex); }
+
 // layer: 0 solid, 1 cutout (mipmapped), 2 cutout, 3 translucent. Vertices: Minecraft's block format
 // (28 bytes), positions relative to the section origin (ox, oy, oz).
 EXPORT void mh_section_upload(int sid, int layer, const void* data, int64_t bytes, int vertices, int ox, int oy, int oz) {

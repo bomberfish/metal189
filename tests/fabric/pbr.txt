@@ -1,0 +1,30 @@
+# PBR materials from a LabPBR resource pack: a stone-brick and ore wall at a low sun, with
+# and without the pack's materials
+sleep 2
+config shaders true
+world pbr 1234567 flat
+waitWorld
+fly
+cmd /gamerule advance_time false
+cmd /gamerule spawn_mobs false
+cmd /weather clear
+cmd /time set 1500
+cmd /fill 2 -60 2 12 -54 2 minecraft:stone_bricks
+cmd /fill 2 -60 3 6 -54 3 minecraft:cobblestone
+cmd /fill 7 -60 3 12 -54 3 minecraft:oak_planks
+cmd /fill 2 -59 -3 12 -59 1 minecraft:deepslate_tiles
+cmd /setblock 5 -57 1 minecraft:diamond_ore
+cmd /setblock 8 -57 1 minecraft:gold_block
+cmd /setblock 9 -57 1 minecraft:iron_block
+cmd /tp @p 7 -56 -4 0 20
+sleep 10
+capture A
+config pbr false
+sleep 3
+capture B
+config pbr true
+cmd /time set 6000
+cmd /tp @p 7 -55 -5 0 40
+sleep 3
+capture C
+quit
