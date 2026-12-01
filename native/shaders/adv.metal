@@ -2112,11 +2112,13 @@ fragment float4 aoblur_fragment(FullscreenOut in [[stage_in]], constant AdvFrame
 }
 
 // user settings (Pipeline.java TUNE_*)
-#define WATER_WAVES   fr.tune[0]   // x: strength, y: size, z: speed, w: style (0 smooth, 1 pixel, 2 vanilla texture)
+#define WATER_WAVES   fr.tune[0]   // x: strength, y: size, z: speed, w: pixelation (0 smooth, 1 16 and 2 8 steps per block)
 #define WATER_SURFACE fr.tune[1]   // x: reflectivity (F0), y: sun reflection, z: refraction, w: foam
 #define WATER_ABSORB  fr.tune[2]   // xyz: absorption per block, w: scattering per block
 #define WATER_COLOR   fr.tune[3]   // xyz: deep-water colour (linear), w: caustics
 #define WATER_UNDER   fr.tune[4]   // x: underwater visibility (blocks to 50%), y: distortion, z: flags, w: foam width
+#define WATER_WAVES2  fr.tune[21]  // x: direction (radians), y: alignment, z: long waves, w: short waves
+#define WATER_TEX     fr.tune[22]  // vanilla texture: x as the water's colour, y drawn on the surface, z as normals
 #define WF_BIOME_TINT   1u
 #define WF_CALM_INDOORS 2u
 #define WF_RAIN_RIPPLES 4u
@@ -3020,6 +3022,7 @@ struct WaterOut {
     float3 world;
     float3 normalView [[flat]];
     uint material [[flat]];
+    float4 uvBounds [[flat]];   // the quad's atlas rectangle (min xy, max zw): texture normals wrap inside it
 };
 
 vertex WaterOut water_vertex(uint vid [[vertex_id]],
@@ -3041,6 +3044,9 @@ vertex WaterOut water_vertex(uint vid [[vertex_id]],
     o.world = float3(v.pos) + sectionWorld.xyz;
     o.normalView = normalize((sectionMV * float4(quadNormal(verts, vid), 0)).xyz);
     o.material = materials[state];
+    uint b = vid & ~3u;
+    float2 t0 = float2(verts[b].uv), t1 = float2(verts[b + 1].uv), t2 = float2(verts[b + 2].uv), t3 = float2(verts[b + 3].uv);
+    o.uvBounds = float4(min(min(t0, t1), min(t2, t3)), max(max(t0, t1), max(t2, t3)));
     return o;
 }
 
@@ -3083,29 +3089,43 @@ struct WaterWaves {
     float variance;    // slope variance below the filter footprint
 };
 
+// The wave octaves, shortest first: tile length (blocks, before Wave Size), the angle it
+// travels at and its weight. Wave Direction turns them all; Alignment turns them towards that
+// direction (crossing seas become parallel swells); the two short ones are the ripples, the
+// two long ones the swell.
+struct WaveOctave { float L, angle, weight; };
+static WaveOctave waveOctave(constant AdvFrame& fr, int i) {
+    const float tiles[4] = {2.3, 7.6, 21.0, 63.0};
+    const float angles[4] = {0.0, 0.65, -1.07, 2.13};
+    const float weights[4] = {0.45, 0.8, 1.0, 0.7};
+    WaveOctave o;
+    o.L = tiles[i] * max(WATER_WAVES.y, 0.05);
+    o.angle = angles[i] * (1.0 - 0.85 * saturate(WATER_WAVES2.y)) + WATER_WAVES2.x;
+    o.weight = weights[i] * (i < 2 ? WATER_WAVES2.w : WATER_WAVES2.z);
+    return o;
+}
+
 // Four octaves of the wave texture, each rotated and drifting along its own axis at a
 // deep-water dispersion speed (longer waves travel faster). xz: world position;
 // dX/dY: its screen derivatives (explicit, so snapped pixel-style positions filter right).
 static WaterWaves waterWaves(constant AdvFrame& fr, texture2d<float> waveTex, sampler wrep,
                              float2 xz, float2 dX, float2 dY, float t) {
-    const float tiles[4] = {2.3, 7.6, 21.0, 63.0};
-    const float angles[4] = {0.0, 0.65, -1.07, 2.13};
-    const float weights[4] = {0.45, 0.8, 1.0, 0.7};
-    float size = max(WATER_WAVES.y, 0.05);
     WaterWaves w;
     w.slope = float2(0.0);
     w.height = 0.0;
     w.variance = 0.0;
     for (int i = 0; i < 4; i++) {
-        float L = tiles[i] * size;
-        float c = cos(angles[i]), s = sin(angles[i]);
+        WaveOctave oc = waveOctave(fr, i);
+        float L = oc.L;
+        if (oc.weight <= 0.0) continue;
+        float c = cos(oc.angle), s = sin(oc.angle);
         float2x2 toLocal = float2x2(float2(c, -s), float2(s, c));   // rotation by -angle
         float2 q = toLocal * xz;
         q.y += t * WATER_WAVES.z * 0.25 * sqrt(L);
         float4 smp = waveTex.sample(wrep, q / L, gradient2d(toLocal * dX / L, toLocal * dY / L));
-        w.slope += float2(c * smp.x - s * smp.y, s * smp.x + c * smp.y) * weights[i];
-        w.height += smp.z * kWaveHeightRatio * weights[i] * L;
-        w.variance += max(smp.w - dot(smp.xy, smp.xy), 0.0) * weights[i] * weights[i];
+        w.slope += float2(c * smp.x - s * smp.y, s * smp.x + c * smp.y) * oc.weight;
+        w.height += smp.z * kWaveHeightRatio * oc.weight * L;
+        w.variance += max(smp.w - dot(smp.xy, smp.xy), 0.0) * oc.weight * oc.weight;
     }
     float k = 0.072 * WATER_WAVES.x;
     w.slope *= k;
@@ -3120,22 +3140,20 @@ static WaterWaves waterWaves(constant AdvFrame& fr, texture2d<float> waveTex, sa
 // light's footprint (the refracted ray bends by about a quarter of the slope); intensity
 // is its inverse. Fades with depth as the pattern blurs out.
 static float waterCaustics(constant AdvFrame& fr, texture2d<float> waveTex, sampler wrep, float2 p, float2 dX, float2 dY, float d) {
-    const float tiles[2] = {2.3, 7.6};
-    const float angles[2] = {0.0, 0.65};
-    const float weights[2] = {0.45, 0.8};
     const float e = 0.06;   // blocks
-    float size = max(WATER_WAVES.y, 0.05), t = fr.params.x;
+    float t = fr.params.x;
     float lap = 0.0;
     for (int i = 0; i < 2; i++) {
-        float L = tiles[i] * size;
-        float c = cos(angles[i]), s = sin(angles[i]);
+        WaveOctave oc = waveOctave(fr, i);
+        float L = oc.L;
+        float c = cos(oc.angle), s = sin(oc.angle);
         float2x2 toLocal = float2x2(float2(c, -s), float2(s, c));
         float2 q = toLocal * p;
         q.y += t * WATER_WAVES.z * 0.25 * sqrt(L);
         gradient2d gr = gradient2d(toLocal * dX / L, toLocal * dY / L);
         float gx1 = waveTex.sample(wrep, (q + float2(e, 0)) / L, gr).x, gx0 = waveTex.sample(wrep, (q - float2(e, 0)) / L, gr).x;
         float gy1 = waveTex.sample(wrep, (q + float2(0, e)) / L, gr).y, gy0 = waveTex.sample(wrep, (q - float2(0, e)) / L, gr).y;
-        lap += (gx1 - gx0 + gy1 - gy0) / (2.0 * e) * weights[i];
+        lap += (gx1 - gx0 + gy1 - gy0) / (2.0 * e) * oc.weight;
     }
     lap *= 0.072 * WATER_WAVES.x;
     float I = 1.0 / max(1.0 + 0.25 * min(d, 8.0) * lap, 0.3);
@@ -3224,6 +3242,38 @@ static float sunGlint(float3 n, float3 v, float3 L, float alpha, float F0) {
     return x / (1.0 + x / 12.0);
 }
 
+// Texture normals: the vanilla water texture's brightness as a height field (its animation
+// moves it), differenced per texel with a Sobel filter inside the quad's sprite rectangle
+// (wrapping, so the tile repeats without seams), then turned from texture space into a world
+// xz slope through the uv's and position's screen derivatives (so rotated flowing textures
+// slope the right way). One normal per texel, like the textures' pixels; fades out where the
+// texels get smaller than a pixel, before they would shimmer.
+static float waterTexHeight(texture2d<float> atlas, float2 tc, float2 lo, float2 ext) {
+    float2 p = lo + fmod(tc - lo + ext * 8.0, ext);
+    return dot(atlas.read(uint2(p)).rgb, float3(0.2126, 0.7152, 0.0722));
+}
+
+static float2 waterTextureSlope(texture2d<float> atlas, float2 uv, float4 bounds, float2 xz) {
+    float2 size = float2(atlas.get_width(), atlas.get_height());
+    float2 lo = floor(bounds.xy * size + 0.5), ext = max(floor(bounds.zw * size + 0.5) - lo, float2(1.0));
+    float2 tc = floor(uv * size) + 0.5;
+    float h[3][3];
+    for (int y = 0; y < 3; y++)
+        for (int x = 0; x < 3; x++) h[y][x] = waterTexHeight(atlas, tc + float2(x - 1, y - 1), lo, ext);
+    float2 g = float2((h[0][2] + 2.0 * h[1][2] + h[2][2]) - (h[0][0] + 2.0 * h[1][0] + h[2][0]),
+                      (h[2][0] + 2.0 * h[2][1] + h[2][2]) - (h[0][0] + 2.0 * h[0][1] + h[0][2])) * (1.0 / 8.0);   // per texel
+    // texture -> world: d(texel)/d(xz) from the screen derivatives
+    float2 tx = dfdx(uv) * size, ty = dfdy(uv) * size, wx = dfdx(xz), wy = dfdy(xz);
+    float det = wx.x * wy.y - wx.y * wy.x;
+    if (abs(det) < 1e-10) return float2(0.0);
+    float2x2 tex = float2x2(tx, ty);                                             // columns: d texel / d screen
+    float2x2 invW = float2x2(float2(wy.y, -wx.y), float2(-wy.x, wx.x)) * (1.0 / det);   // d screen / d xz
+    float2x2 J = tex * invW;                                                     // d texel / d xz
+    float2 slope = transpose(J) * g;                                             // d height / d xz
+    float texelsPerPixel = max(length(tx), length(ty));
+    return slope * saturate(2.0 - texelsPerPixel);
+}
+
 fragment float4 water_fragment(WaterOut in [[stage_in]], bool front [[front_facing]],
                                constant AdvFrame& fr [[buffer(1)]],
                                texture2d<float> atlas [[texture(0)]], sampler s [[sampler(0)]],
@@ -3271,11 +3321,12 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], bool front [[front_faci
 
     // ---- water ----
     uint wflags = uint(WATER_UNDER.z + 0.5);
-    int style = int(WATER_WAVES.w + 0.5);
+    int pixels = int(WATER_WAVES.w + 0.5);
     float time = fr.params.x;
     float dist = length(in.eye);
     float2 xzRaw = in.world.xz + fr.camera.xz;
-    float2 xz = style == 1 ? (floor(xzRaw * 16.0) + 0.5) / 16.0 : xzRaw;   // pixel style: one wave value per texel
+    float steps = pixels == 1 ? 16.0 : pixels == 2 ? 8.0 : 0.0;
+    float2 xz = steps > 0.0 ? (floor(xzRaw * steps) + 0.5) / steps : xzRaw;   // pixelated: one wave value per texel (or two)
     bool top = abs(nWorld.y) > 0.5;
     float3 up = float3(0, nWorld.y >= 0.0 ? 1.0 : -1.0, 0);
     // flowing water: its surface slopes downhill along the flow; the waves drift with it
@@ -3284,8 +3335,9 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], bool front [[front_faci
     float cosV = abs(dot(dirWorld, nWorld));
     float atten = mix(0.35, 1.0, saturate(cosV * 2.5));    // calmer at grazing angles: no horizon sparkle
     if (wflags & WF_CALM_INDOORS) atten *= mix(0.25, 1.0, smoothstep(0.55, 0.9, in.lm.y));
-    if (style >= 2 || !top) atten = 0.0;                   // vanilla texture and flat styles: a flat surface
+    if (!top) atten = 0.0;
     float2 slope = wv.slope * atten;
+    if (top && WATER_TEX.z > 0.0) slope += waterTextureSlope(atlas, in.uv, in.uvBounds, xzRaw) * (0.07 * WATER_TEX.z);
     if ((wflags & WF_RAIN_RIPPLES) && top && fr.params.y > 0.01 && fr.fog.w < 0.5)
         slope += rainRipples(xzRaw, time) * fr.params.y * smoothstep(0.8, 0.97, in.lm.y) *
                  saturate(1.0 - dist / 48.0);   // fine detail: none far away
@@ -3295,7 +3347,7 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], bool front [[front_faci
     // the water body's colour: user colour, optionally tinted by the biome (swamps)
     float3 waterCol = WATER_COLOR.rgb;
     if (wflags & WF_BIOME_TINT) waterCol *= toLinear(in.color.rgb) / max(toLinear(float3(1.0)), 1e-3);
-    if (style == 2) waterCol = toLinear(t.rgb) * 0.35;
+    waterCol = mix(waterCol, toLinear(t.rgb * in.color.rgb) * 0.35, saturate(WATER_TEX.x));   // the vanilla texture's colour
     float3 sigA = WATER_ABSORB.xyz;
     float3 sigT = sigA + WATER_ABSORB.w;
     float3 skyIn = skyAmbient(fr, skyLut, lin, float3(0, 1, 0)) * in.lm.y * in.lm.y;
@@ -3345,6 +3397,13 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], bool front [[front_faci
     // the water column: absorption (red first) and light scattered back by the water itself
     float3 Tw = exp(-thickness * sigT);
     float3 below = refr * Tw + inLight * waterCol * (1.0 - Tw);
+    // the vanilla texture on the surface, lit like terrain, under the reflections
+    if (WATER_TEX.y > 0.0) {
+        float3 albedo = toLinear(t.rgb * in.color.rgb);
+        float3 lit = lightCol * saturate(dot(nWorld, Lw)) * shadow * skyGate + skyAmbient(fr, skyLut, lin, nWorld) * in.lm.y * in.lm.y +
+                     fr.blockLight.rgb * pow(in.lm.x, fr.blockLight.a) + 0.004;
+        below = mix(below, albedo * lit, saturate(WATER_TEX.y * t.a));
+    }
 
     // shoreline foam: lacy patches that are dense where terrain reaches the surface and
     // thin out to scattered bubbles over shallow ground (full-height surfaces only, so

@@ -81,7 +81,9 @@ Intel Macs are not supported.
 | Cloud Shape | Volumetric | Ray-marched clouds, or a layer of flat-topped block clouds with crisp shadows |
 | Colour Grade | Filmic | Filmic (ACES), Vibrant (muted colours lifted, warm/cool split) or Soft (gentle shoulder, pastel) |
 | Pixel-Locked Lighting | off | Shadows, smooth lighting and AO change in whole texture pixels |
-| Water Style | Smooth Waves | Smooth Waves, Pixel Waves, Vanilla Texture or Flat (still water) |
+| Water Style | Smooth Waves | Smooth Waves, Pixel Waves, Vanilla Texture, Flat (still water) or Textured Waves: a preset for the settings below |
+| Waves | | Strength, size, speed, direction, alignment (crossing seas to parallel swells), swell, ripples, pixelation (off, 16 or 8 per block) |
+| Vanilla Texture | 0% | Texture Color (the water's colour from the texture), Texture Opacity (drawn on the surface) and Texture Normals (the animated texture's pattern shapes the surface, per texel) |
 | Shadows / Resolution / Distance | on, 4096, 112 | Sun/moon shadow map (PCF), snapped to texels |
 | Bloom / Bloom Strength | on, 100% | 6-level HDR bloom with bright-source compression |
 | Physical Sky | on | Rayleigh/Mie atmosphere, sun/moon discs, stars |

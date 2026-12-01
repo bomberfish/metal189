@@ -100,10 +100,21 @@ public final class Config {
     public static int foliageTranslucency = 100;      // percent: sunlight shining through leaves and plants
 
     // water (shaders mode)
-    public static int waterStyle = 0;             // 0 smooth waves, 1 pixel waves, 2 vanilla texture, 3 flat
+    // the style is a preset (Options.WATER_STYLE_*): 0 smooth waves, 1 pixel waves, 2 vanilla
+    // texture, 3 flat, 4 textured waves; it sets the wave and texture options below
+    public static int waterStyle = 0;
     public static int waterWaveStrength = 100;    // percent
     public static int waterWaveSize = 100;
     public static int waterWaveSpeed = 100;
+    public static int waterWaveDirection = 0;     // degrees: where the waves roll towards
+    public static int waterWaveAlignment = 0;     // percent: 0 crossing seas, 100 parallel swells
+    public static int waterWaveSwell = 100;       // percent: the long waves
+    public static int waterWaveRipples = 100;     // percent: the short ones
+    public static int waterWavePixels = 0;        // 0 smooth, 1 16 steps per block, 2 8 steps per block
+    public static int waterCaustics = 100;        // percent
+    public static int waterTextureColor = 0;      // percent: the water's colour from the vanilla texture
+    public static int waterTextureOpacity = 0;    // percent: the vanilla texture drawn on the surface
+    public static int waterTextureNormals = 0;    // percent: waves made from the vanilla texture's pattern
     public static boolean waterCalmIndoors = true;
     public static int waterReflectivity = 4;      // reflectance facing the surface, percent (2 = physical)
     public static int waterSunReflection = 100;
@@ -184,6 +195,13 @@ public final class Config {
             String v = p.getProperty(o.key);
             if (v != null) o.parse(v);
         }
+        // Water Style became a preset over finer options (version 5): keep the old style's look
+        // (the smooth and pixel styles kept their own wave strength)
+        if (version < 5 && p.getProperty("waterStyle") != null) {
+            int strength = waterWaveStrength;
+            Options.applyWaterStyle(waterStyle);
+            if (waterStyle <= 1) waterWaveStrength = strength;
+        }
         applyInput();
     }
 
@@ -204,7 +222,7 @@ public final class Config {
         }
     }
 
-    private static final int CONFIG_VERSION = 4;
+    private static final int CONFIG_VERSION = 5;
 
     private static int version(Properties p) {
         try {

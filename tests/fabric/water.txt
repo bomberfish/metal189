@@ -1,0 +1,53 @@
+# Water styles and the finer water settings over a sandy lake, morning sun
+sleep 2
+config shaders true
+config style 0
+world water 42 flat
+waitWorld
+fly
+cmd /gamerule advance_time false
+cmd /gamerule spawn_mobs false
+cmd /weather clear
+cmd /time set 2500
+cmd /fill -24 -64 -24 24 -61 24 minecraft:sand
+cmd /fill -22 -63 -22 22 -61 22 minecraft:water
+cmd /fill -6 -63 4 -2 -60 8 minecraft:stone_bricks
+cmd /tp @p 0 -55 -26 0 30
+hud off
+sleep 10
+capture smooth
+config waterStyle 1
+sleep 2
+capture pixel
+config waterStyle 2
+sleep 2
+capture vanilla
+config waterStyle 3
+sleep 2
+capture flat
+config waterStyle 4
+sleep 2
+capture textured
+cmd /tp @p 0 -59 -12 0 55
+sleep 2
+capture textured_close
+config waterStyle 0
+config waterWaveAlignment 100
+config waterWaveDirection 90
+config waterWaveRipples 20
+sleep 2
+capture aligned_close
+config waterWaveAlignment 0
+config waterWaveDirection 0
+config waterWaveRipples 100
+config waterTextureOpacity 60
+config waterWaveStrength 40
+sleep 2
+capture opacity_close
+config waterTextureOpacity 0
+config waterWaveStrength 100
+config waterStyle 0
+screen water
+sleep 1
+capture page
+quit

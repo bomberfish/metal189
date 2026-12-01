@@ -42,11 +42,11 @@ public final class Tuning {
     /** The tuning values for the current settings. */
     public static float[] values() {
         float[] t = new float[TUNING];
-        // waves: strength, size, speed, style
+        // waves: strength, size, speed, pixelation (0 smooth, 1 16 and 2 8 steps per block)
         t[0] = Config.waterWaveStrength / 100f;
         t[1] = Config.waterWaveSize / 100f;
         t[2] = Config.waterWaveSpeed / 100f;
-        t[3] = Config.waterStyle;
+        t[3] = Config.waterWavePixels;
         // surface: reflectance at normal incidence, sun reflection, refraction, foam
         t[4] = Config.waterReflectivity / 100f;
         t[5] = Config.waterSunReflection / 100f;
@@ -67,7 +67,7 @@ public final class Tuning {
         for (int i = 0; i < 3; i++) t[8 + i] = 0.75f * sigma * w[i] / mean;
         t[11] = 0.25f * sigma;
         System.arraycopy(col, 0, t, 12, 3);
-        t[15] = 1f;   // caustics
+        t[15] = Config.waterCaustics / 100f;
         // underwater visibility, distortion, flags, foam band width (blocks)
         t[16] = Config.underwaterVisibility;
         t[17] = Config.underwaterDistortion / 100f;
@@ -140,6 +140,15 @@ public final class Tuning {
         t[78] = Config.cloudStyle;
         t[79] = Config.pixelLighting ? 1 : 0;
         t[80] = Config.colorGrade;
+        // more waves (adv.metal WATER_WAVES2): direction (radians), alignment, long and short waves
+        t[84] = (float) Math.toRadians(Config.waterWaveDirection);
+        t[85] = Config.waterWaveAlignment / 100f;
+        t[86] = Config.waterWaveSwell / 100f;
+        t[87] = Config.waterWaveRipples / 100f;
+        // the vanilla water texture (WATER_TEX): as the water's colour, drawn on the surface, as normals
+        t[88] = Config.waterTextureColor / 100f;
+        t[89] = Config.waterTextureOpacity / 100f;
+        t[90] = Config.waterTextureNormals / 100f;
         return t;
     }
 }

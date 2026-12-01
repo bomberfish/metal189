@@ -16,6 +16,7 @@
     "SectionCompilerMixin",
     "SkyRendererMixin",
     "TextureAtlasMixin",
+    "UnderwaterParticleMixin",
     "VideoSettingsScreenMixin"
   ],
   "injectors": {
