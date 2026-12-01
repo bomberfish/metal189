@@ -183,19 +183,18 @@ bool executorInit() {
         [cv setConstantValue:&lit type:MTLDataTypeBool atIndex:5];
         NSError* err = nil;
         bool slim = terrain && modulate && !flat && !logic;   // terrain_vertex_slim / terrain_fragment
-        g_vfn[v] = [e.library newFunctionWithName:(slim ? @"terrain_vertex_slim" : terrain ? @"terrain_vertex" : @"ff_vertex")
-                                    constantValues:cv error:&err];
+        g_vfn[v] = m4::function(e.library, (slim ? @"terrain_vertex_slim" : terrain ? @"terrain_vertex" : @"ff_vertex"), cv, &err);
         if (!g_vfn[v]) { log("ff_vertex: %s", err.localizedDescription.UTF8String); return false; }
-        g_ffn[v] = [e.library newFunctionWithName:(slim ? @"terrain_fragment" : @"ff_fragment") constantValues:cv error:&err];
+        g_ffn[v] = m4::function(e.library, (slim ? @"terrain_fragment" : @"ff_fragment"), cv, &err);
         if (!g_ffn[v]) { log("ff_fragment: %s", err.localizedDescription.UTF8String); return false; }
         if (!terrain) {
-            g_lineVfn[v] = [e.library newFunctionWithName:@"ff_line_vertex" constantValues:cv error:&err];
+            g_lineVfn[v] = m4::function(e.library, @"ff_line_vertex", cv, &err);
             if (!g_lineVfn[v]) log("ff_line_vertex: %s", err.localizedDescription.UTF8String);
             MTLFunctionConstantValues* lv = [cv copy];
             lit = true;
             [lv setConstantValue:&lit type:MTLDataTypeBool atIndex:5];
-            g_litVfn[v] = [e.library newFunctionWithName:@"ff_vertex" constantValues:lv error:&err];
-            g_litFfn[v] = [e.library newFunctionWithName:@"ff_fragment" constantValues:lv error:&err];
+            g_litVfn[v] = m4::function(e.library, @"ff_vertex", lv, &err);
+            g_litFfn[v] = m4::function(e.library, @"ff_fragment", lv, &err);
             if (!g_litVfn[v] || !g_litFfn[v]) log("ff advLit variant: %s", err.localizedDescription.UTF8String);
         }
     }
@@ -247,7 +246,7 @@ static id<MTLRenderPipelineState> pipeline(const PipeKey& k) {
     d.depthAttachmentPixelFormat = (MTLPixelFormat)k.depth;
     d.stencilAttachmentPixelFormat = (MTLPixelFormat)k.stencil;
     NSError* err = nil;
-    id<MTLRenderPipelineState> ps = [device() newRenderPipelineStateWithDescriptor:d error:&err];
+    id<MTLRenderPipelineState> ps = m4::renderPipeline(d, &err);
     if (!ps) log("pipeline creation failed: %s", err.localizedDescription.UTF8String);
     g_pipes[k] = ps;
     return ps;
@@ -270,7 +269,7 @@ static id<MTLRenderPipelineState> clearPipeline(uint32_t color, uint32_t depth, 
     d.depthAttachmentPixelFormat = (MTLPixelFormat)depth;
     d.stencilAttachmentPixelFormat = (MTLPixelFormat)stencil;
     NSError* err = nil;
-    id<MTLRenderPipelineState> ps = [device() newRenderPipelineStateWithDescriptor:d error:&err];
+    id<MTLRenderPipelineState> ps = m4::renderPipeline(d, &err);
     if (!ps) log("clear pipeline failed: %s", err.localizedDescription.UTF8String);
     g_pipes[k] = ps;
     return ps;
@@ -456,10 +455,10 @@ struct Target {
 };
 
 struct Exec {
-    id<MTLCommandBuffer> cb;
+    M4Cmd* cb;
     FrameResources* fr;
     Target cur;
-    id<MTLRenderCommandEncoder> enc = nil;
+    M4Render* enc = nil;
     // clear to fold into the next pass's load actions
     bool pendColor = false, pendDepth = false, pendStencil = false;
     MTLClearColor pendColorValue = {0, 0, 0, 0};
@@ -493,7 +492,7 @@ struct Exec {
     bool lastOk = false;
     bool advReplay = false;  // replaying a world segment already rendered by the advanced pipeline
     bool skipCopyDraw = false;   // the next draw is the framebuffer copy an adoption made unnecessary
-    id<MTLCommandBuffer> pre = nil;   // work that must run before the frame's (terrain culling)
+    M4Cmd* pre = nil;   // work that must run before the frame's (terrain culling)
     int auxDepth = 0;        // inside auxiliary world segments (rendered with the baseline, no filtering)
     bool advReplaySaved = false;
     // batch of merged arena draws
@@ -1393,7 +1392,7 @@ static id<MTLRenderPipelineState> copyFlipPipeline(MTLPixelFormat fmt) {
     d.fragmentFunction = [engine().library newFunctionWithName:@"copy_flip_fragment"];
     d.colorAttachments[0].pixelFormat = fmt;
     NSError* err = nil;
-    id<MTLRenderPipelineState> ps = [device() newRenderPipelineStateWithDescriptor:d error:&err];
+    id<MTLRenderPipelineState> ps = m4::renderPipeline(d, &err);
     if (!ps) log("copy pipeline: %s", err.localizedDescription.UTF8String);
     cache[(uint32_t)fmt] = ps;
     return ps;
@@ -1417,7 +1416,7 @@ static void copyTex(Exec& x, const CopyTexCmd& c) {
         rp.colorAttachments[0].level = (NSUInteger)c.level;
         rp.colorAttachments[0].loadAction = MTLLoadActionLoad;
         rp.colorAttachments[0].storeAction = MTLStoreActionStore;
-        id<MTLRenderCommandEncoder> e = [x.cb renderCommandEncoderWithDescriptor:rp];
+        M4Render* e = [x.cb renderCommandEncoderWithDescriptor:rp];
         e.label = @"copyTexSubImage (screen)";
         [e setRenderPipelineState:ps];
         [e setViewport:(MTLViewport){(double)c.xoff, (double)c.yoff, (double)w, (double)h, 0, 1}];
@@ -1431,7 +1430,7 @@ static void copyTex(Exec& x, const CopyTexCmd& c) {
         [e endEncoding];
         return;
     }
-    id<MTLBlitCommandEncoder> b = [x.cb blitCommandEncoder];
+    M4Compute* b = [x.cb blitCommandEncoder];
     [b copyFromTexture:x.cur.color sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(sx, sy, 0)
             sourceSize:MTLSizeMake(w, h, 1) toTexture:dst->tex destinationSlice:0 destinationLevel:c.level
      destinationOrigin:MTLOriginMake(c.xoff, c.yoff, 0)];
@@ -1641,7 +1640,7 @@ static bool presentWithoutCopy(Exec& x, uint32_t texId) {
     return true;
 }
 
-void executeFrame(id<MTLCommandBuffer> cb, const uint8_t* cmds, size_t len) {
+void executeFrame(M4Cmd* cb, const uint8_t* cmds, size_t len) {
     g_execSerial++;
     Exec x;
     x.cb = cb;

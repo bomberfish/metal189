@@ -82,7 +82,7 @@ const TerrainEntry* terrainEntries(const TerrainCmd& t, const uint8_t* body, uin
     return o.data();
 }
 
-void sectionHeapsUse(id<MTLRenderCommandEncoder> enc) {
+void sectionHeapsUse(M4Render* enc) {
     if (g_sectionHeaps.empty()) return;
     [enc useHeaps:g_sectionHeaps.data() count:g_sectionHeaps.size() stages:MTLRenderStageVertex];
 }
@@ -177,7 +177,7 @@ id<MTLSamplerState> samplerFor(int minF, int magF, int wrapS, int wrapT, int max
     d.lodMaxClamp = lodMax;
     d.maxAnisotropy = aniso;
     d.supportArgumentBuffers = YES;
-    id<MTLSamplerState> s = [device() newSamplerStateWithDescriptor:d];
+    id<MTLSamplerState> s = m4::sampler(d);
     g_samplers[key] = s;
     return s;
 }
@@ -559,7 +559,7 @@ StagingAlloc stagingAlloc(size_t bytes) {
 
 // Encodes texture initialisation, mip-chain copies and uploads queued since the
 // last submission. Runs before any render pass of the command buffer.
-void encodePendingResourceWork(id<MTLCommandBuffer> cb) {
+void encodePendingResourceWork(M4Cmd* cb) {
     for (const PendingInit& in : g_inits) {
         for (int l = 0; l < in.levels; l++) {
             MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -581,13 +581,13 @@ void encodePendingResourceWork(id<MTLCommandBuffer> cb) {
                 rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
                 rp.colorAttachments[0].storeAction = MTLStoreActionStore;
             }
-            id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rp];
+            M4Render* enc = [cb renderCommandEncoderWithDescriptor:rp];
             [enc endEncoding];
         }
     }
     g_inits.clear();
     if (g_copies.empty() && g_uploads.empty()) return;
-    id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+    M4Compute* blit = [cb blitCommandEncoder];
     for (const PendingCopy& c : g_copies) {
         for (int l = 0; l < c.levels; l++) {
             [blit copyFromTexture:c.src sourceSlice:0 sourceLevel:l toTexture:c.dst destinationSlice:0

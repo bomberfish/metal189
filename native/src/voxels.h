@@ -24,7 +24,7 @@ struct VoxelScene {
 // into `cb` and describes the volume for the shaders.
 // With `light`, also keeps coloured block light spreading through the volume; with `lights`,
 // a list of the volume's lights binned by cell (ray-traced block light).
-bool voxelsUpdate(id<MTLCommandBuffer> cb, double camX, double camY, double camZ, id<MTLTexture> atlas, bool light, bool lights,
+bool voxelsUpdate(M4Cmd* cb, double camX, double camY, double camZ, id<MTLTexture> atlas, bool light, bool lights,
                   VoxelScene& out);
 // Frees the volume (about 34 MB) while world-space reflections are not in use.
 void voxelsRelease();

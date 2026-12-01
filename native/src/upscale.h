@@ -26,7 +26,7 @@ bool upscaleSupported(int mode);
 void upscaleScaleRange(int mode, float& minScale, float& maxScale);
 // Usage flags the scaler needs on its output texture.
 MTLTextureUsage upscaleOutputUsage();
-bool upscaleEncode(id<MTLCommandBuffer> cb, const UpscaleFrame& f);
+bool upscaleEncode(M4Cmd* cb, const UpscaleFrame& f);
 void upscaleRelease();
 
 } // namespace m189

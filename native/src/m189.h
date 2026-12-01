@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdarg>
 #include <atomic>
+#include <algorithm>
 
 #include <TargetConditionals.h>
 

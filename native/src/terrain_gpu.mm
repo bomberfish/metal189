@@ -59,7 +59,7 @@ bool init() {
     auto make = [&](NSString* name) -> id<MTLComputePipelineState> {
         id<MTLFunction> f = [lib newFunctionWithName:name];
         if (!f) return nil;
-        id<MTLComputePipelineState> p = [device() newComputePipelineStateWithFunction:f error:&err];
+        id<MTLComputePipelineState> p = m4::computePipeline(f, &err);
         if (!p) log("terrain gpu: %s: %s", name.UTF8String, err.localizedDescription.UTF8String);
         return p;
     };
@@ -85,11 +85,11 @@ id<MTLBuffer> newBuffer(size_t bytes, MTLResourceOptions o) {
 }
 
 // Brings the GPU table up to date (in `cb`, ahead of the culling that reads it).
-void flushMeta(id<MTLCommandBuffer> cb) {
+void flushMeta(M4Cmd* cb) {
     if (g_tableCount < g_meta.size()) {
         size_t count = std::max(g_meta.size() + 4096, g_tableCount * 2);
         id<MTLBuffer> t = newBuffer(count * sizeof(SectionMeta), MTLResourceStorageModePrivate);
-        id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
+        M4Compute* b = [cb blitCommandEncoder];
         b.label = @"terrain table grow";
         [b fillBuffer:t range:NSMakeRange(0, t.length) value:0];
         if (g_table) [b copyFromBuffer:g_table sourceOffset:0 toBuffer:t destinationOffset:0 size:g_tableCount * sizeof(SectionMeta)];
@@ -106,7 +106,7 @@ void flushMeta(id<MTLCommandBuffer> cb) {
         u[i].meta = g_meta[g_dirty[i]];
     }
     uint32_t count = (uint32_t)g_dirty.size();
-    id<MTLComputeCommandEncoder> c = [cb computeCommandEncoder];
+    M4Compute* c = [cb computeCommandEncoder];
     c.label = @"terrain table update";
     [c setComputePipelineState:g_scatter];
     [c setBytes:&count length:sizeof count atIndex:0];
@@ -163,7 +163,7 @@ id<MTLBuffer> terrainMeshletIndices() {
     return b;
 }
 
-bool terrainGpuCull(id<MTLCommandBuffer> cb, const uint32_t* ids, const simd_float3* offsets, uint32_t count,
+bool terrainGpuCull(M4Cmd* cb, const uint32_t* ids, const simd_float3* offsets, uint32_t count,
                     const simd_float4x4& mv, simd_float3 eye, bool faceCull, const float chunk[16], TerrainGpuDraws& out) {
     if (!init() || count == 0) return false;
     flushMeta(cb);
@@ -198,7 +198,7 @@ bool terrainGpuCull(id<MTLCommandBuffer> cb, const uint32_t* ids, const simd_flo
     u.n = simd_make_uint4(count, 0, 0, 0);
     u.cap = simd_make_uint4(cap[0], cap[1], cap[2], cap[3]);
     u.base = simd_make_uint4(base[0], base[1], base[2], base[3]);
-    id<MTLComputeCommandEncoder> c = [cb computeCommandEncoder];
+    M4Compute* c = [cb computeCommandEncoder];
     c.label = @"terrain cull";
     [c setBytes:&u length:sizeof u atIndex:0];
     [c setBuffer:s.entries offset:0 atIndex:1];

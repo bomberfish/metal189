@@ -181,7 +181,7 @@ void rtRelease() {
     g_sceneDirty = true;
 }
 
-bool rtPrepare(id<MTLCommandBuffer> cb, double camX, double camY, double camZ, float radius, RtScene& out) {
+bool rtPrepare(M4Cmd* cb, double camX, double camY, double camZ, float radius, RtScene& out) {
     out.instanceCount = 0;
     out.resources = nullptr;
     if (!rtAvailable()) return false;
@@ -191,7 +191,7 @@ bool rtPrepare(id<MTLCommandBuffer> cb, double camX, double camY, double camZ, f
     // ---- section BLAS builds, closest first ----
     struct Job {
         int sid;
-        MTLPrimitiveAccelerationStructureDescriptor* desc;
+        MTL4PrimitiveAccelerationStructureDescriptor* desc;
         id<MTLAccelerationStructure> as;
         size_t scratchOffset;
         id<MTLBuffer> verts[3];
@@ -227,19 +227,19 @@ bool rtPrepare(id<MTLCommandBuffer> cb, double camX, double camY, double camZ, f
             for (int layer = 0; layer < 3; layer++) {
                 uint32_t quads = s->layers[layer] ? s->vertices[layer] / 4 : 0;
                 if (!quads) continue;
-                MTLAccelerationStructureTriangleGeometryDescriptor* gd = [MTLAccelerationStructureTriangleGeometryDescriptor descriptor];
-                gd.vertexBuffer = s->layers[layer];
-                gd.vertexBufferOffset = 0;
+                MTL4AccelerationStructureTriangleGeometryDescriptor* gd = [MTL4AccelerationStructureTriangleGeometryDescriptor new];
+                id<MTLBuffer> ib = quadIndices(quads);
+                gd.vertexBuffer = MTL4BufferRangeMake(s->layers[layer].gpuAddress, s->layers[layer].length);
                 gd.vertexStride = 28;
                 gd.vertexFormat = MTLAttributeFormatFloat3;
-                gd.indexBuffer = quadIndices(quads);
-                gd.indexBufferOffset = 0;
+                gd.indexBuffer = MTL4BufferRangeMake(ib.gpuAddress, ib.length);
                 gd.indexType = MTLIndexTypeUInt32;
                 gd.triangleCount = quads * 2;
                 gd.opaque = layer == 0;
                 gd.allowDuplicateIntersectionFunctionInvocation = YES;
                 [geoms addObject:gd];
-                [buildKeep addObject:gd.indexBuffer];
+                [buildKeep addObject:ib];
+                [cb resident:ib];
                 j.verts[g] = s->layers[layer];
                 j.layers |= (uint32_t)layer << (2 * g);
                 g++;
@@ -252,7 +252,7 @@ bool rtPrepare(id<MTLCommandBuffer> cb, double camX, double camY, double camZ, f
                 for (auto& v : it->second.verts) v = nil;
                 continue;
             }
-            j.desc = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
+            j.desc = [MTL4PrimitiveAccelerationStructureDescriptor new];
             j.desc.geometryDescriptors = geoms;
             MTLAccelerationStructureSizes sz = [dev accelerationStructureSizesWithDescriptor:j.desc];
             j.as = [dev newAccelerationStructureWithSize:sz.accelerationStructureSize];
@@ -279,13 +279,13 @@ bool rtPrepare(id<MTLCommandBuffer> cb, double camX, double camY, double camZ, f
     // ---- TLAS (only when sections changed or the origin moved) ----
     int64_t ox = snapOrigin(camX), oy = snapOrigin(camY), oz = snapOrigin(camZ);
     bool originMoved = g_cur < 0 || g_tlas[g_cur].ox != ox || g_tlas[g_cur].oy != oy || g_tlas[g_cur].oz != oz;
-    MTLInstanceAccelerationStructureDescriptor* td = nil;
+    MTL4InstanceAccelerationStructureDescriptor* td = nil;
     MTLAccelerationStructureSizes tsz{};
     int next = -1;
     if (g_sceneDirty || originMoved) {
         next = (g_cur + 1 + kTlasSlots) % kTlasSlots;
         TlasSlot& t = g_tlas[next];
-        std::vector<MTLAccelerationStructureUserIDInstanceDescriptor> descs;
+        std::vector<MTLIndirectAccelerationStructureInstanceDescriptor> descs;
         std::vector<RtInstanceData> inst;
         NSMutableArray* blases = [NSMutableArray array];
         t.resources.clear();
@@ -296,7 +296,7 @@ bool rtPrepare(id<MTLCommandBuffer> cb, double camX, double camY, double camZ, f
             const RtSection& r = kv.second;
             if (!r.blas) continue;
             if (fabs(r.ox + 8 - cx) > reach || fabs(r.oz + 8 - cz) > reach || fabs(r.oy + 8 - cy) > reach) continue;
-            MTLAccelerationStructureUserIDInstanceDescriptor d{};
+            MTLIndirectAccelerationStructureInstanceDescriptor d{};
             d.transformationMatrix.columns[0] = MTLPackedFloat3Make(1, 0, 0);
             d.transformationMatrix.columns[1] = MTLPackedFloat3Make(0, 1, 0);
             d.transformationMatrix.columns[2] = MTLPackedFloat3Make(0, 0, 1);
@@ -304,7 +304,7 @@ bool rtPrepare(id<MTLCommandBuffer> cb, double camX, double camY, double camZ, f
             d.options = MTLAccelerationStructureInstanceOptionNone;
             d.mask = 0xFF;
             d.intersectionFunctionTableOffset = 0;
-            d.accelerationStructureIndex = (uint32_t)blases.count;
+            d.accelerationStructureID = r.blas.gpuResourceID;
             d.userID = (uint32_t)inst.size();
             descs.push_back(d);
             [blases addObject:r.blas];
@@ -325,12 +325,11 @@ bool rtPrepare(id<MTLCommandBuffer> cb, double camX, double camY, double camZ, f
             memcpy(t.desc.contents, descs.data(), descs.size() * sizeof descs[0]);
             t.inst = ensureBuffer(t.inst, inst.size() * sizeof inst[0], MTLResourceStorageModeShared);
             memcpy(t.inst.contents, inst.data(), inst.size() * sizeof inst[0]);
-            td = [MTLInstanceAccelerationStructureDescriptor descriptor];
-            td.instanceDescriptorType = MTLAccelerationStructureInstanceDescriptorTypeUserID;
-            td.instanceDescriptorBuffer = t.desc;
-            td.instanceDescriptorStride = sizeof(MTLAccelerationStructureUserIDInstanceDescriptor);
+            td = [MTL4InstanceAccelerationStructureDescriptor new];
+            td.instanceDescriptorType = MTLAccelerationStructureInstanceDescriptorTypeIndirect;
+            td.instanceDescriptorBuffer = MTL4BufferRangeMake(t.desc.gpuAddress, descs.size() * sizeof descs[0]);
+            td.instanceDescriptorStride = sizeof(MTLIndirectAccelerationStructureInstanceDescriptor);
             td.instanceCount = descs.size();
-            td.instancedAccelerationStructures = blases;
             tsz = [dev accelerationStructureSizesWithDescriptor:td];
             if (!t.tlas || t.size < tsz.accelerationStructureSize) {
                 t.size = tsz.accelerationStructureSize + tsz.accelerationStructureSize / 2;
@@ -349,7 +348,7 @@ bool rtPrepare(id<MTLCommandBuffer> cb, double camX, double camY, double camZ, f
     if (!jobs.empty()) {
         MTLAccelerationStructurePassDescriptor* ap = [MTLAccelerationStructurePassDescriptor accelerationStructurePassDescriptor];
         profAccel(ap, "rt blas");
-        id<MTLAccelerationStructureCommandEncoder> e = [cb accelerationStructureCommandEncoderWithDescriptor:ap];
+        M4Compute* e = [cb accelerationStructureCommandEncoderWithDescriptor:ap];
         e.label = @"rt blas";
         for (Job& j : jobs) {
             [e buildAccelerationStructure:j.as descriptor:j.desc scratchBuffer:g_scratch[frameSlot] scratchBufferOffset:j.scratchOffset];
@@ -361,8 +360,9 @@ bool rtPrepare(id<MTLCommandBuffer> cb, double camX, double camY, double camZ, f
         if (td && g_tlas[next].tlas) {
             MTLAccelerationStructurePassDescriptor* ap = [MTLAccelerationStructurePassDescriptor accelerationStructurePassDescriptor];
             profAccel(ap, "rt tlas");
-            id<MTLAccelerationStructureCommandEncoder> e = [cb accelerationStructureCommandEncoderWithDescriptor:ap];
+            M4Compute* e = [cb accelerationStructureCommandEncoderWithDescriptor:ap];
             e.label = @"rt tlas";
+            [cb resident:g_tlas[next].desc];
             [e buildAccelerationStructure:g_tlas[next].tlas descriptor:td scratchBuffer:g_scratch[frameSlot] scratchBufferOffset:tlasScratchOffset];
             [e endEncoding];
         }
@@ -384,7 +384,7 @@ bool rtPrepare(id<MTLCommandBuffer> cb, double camX, double camY, double camZ, f
     }
     // keep everything this frame may touch alive until it completes
     NSArray* keep = t.keep;
-    [cb addCompletedHandler:^(id<MTLCommandBuffer>) { (void)keep; (void)buildKeep; }];
+    [cb addCompletedHandler:^(M4Cmd*) { (void)keep; (void)buildKeep; }];
 
     if (g_optGpuStats && (g_frame % 600) == 0)
         log("rt: %u instances, %zu queued, %zu builds this frame, device memory %.0f MB", t.count, g_queue.size(), jobs.size(),
@@ -444,19 +444,18 @@ id<MTLBuffer> g_entDummyVerts = nil, g_entDummyDraws = nil, g_entDummyTex = nil;
 bool g_entDummyBuilt = false;
 std::vector<id<MTLResource>> g_entNoResources;
 
-MTLPrimitiveAccelerationStructureDescriptor* entDescriptor(id<MTLBuffer> verts, uint32_t quads) {
-    MTLAccelerationStructureTriangleGeometryDescriptor* gd = [MTLAccelerationStructureTriangleGeometryDescriptor descriptor];
-    gd.vertexBuffer = verts;
-    gd.vertexBufferOffset = 0;
+MTL4PrimitiveAccelerationStructureDescriptor* entDescriptor(id<MTLBuffer> verts, uint32_t quads) {
+    MTL4AccelerationStructureTriangleGeometryDescriptor* gd = [MTL4AccelerationStructureTriangleGeometryDescriptor new];
+    id<MTLBuffer> ib = quadIndices(quads);
+    gd.vertexBuffer = MTL4BufferRangeMake(verts.gpuAddress, verts.length);
     gd.vertexStride = kEntVertexStride;
     gd.vertexFormat = MTLAttributeFormatFloat3;
-    gd.indexBuffer = quadIndices(quads);
-    gd.indexBufferOffset = 0;
+    gd.indexBuffer = MTL4BufferRangeMake(ib.gpuAddress, ib.length);
     gd.indexType = MTLIndexTypeUInt32;
     gd.triangleCount = quads * 2;
     gd.opaque = NO;   // alpha-tested draws are resolved in the shaders' intersection loops
     gd.allowDuplicateIntersectionFunctionInvocation = YES;
-    MTLPrimitiveAccelerationStructureDescriptor* pd = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
+    MTL4PrimitiveAccelerationStructureDescriptor* pd = [MTL4PrimitiveAccelerationStructureDescriptor new];
     pd.geometryDescriptors = @[gd];
     pd.usage = MTLAccelerationStructureUsagePreferFastBuild | MTLAccelerationStructureUsageRefit;
     return pd;
@@ -464,7 +463,7 @@ MTLPrimitiveAccelerationStructureDescriptor* entDescriptor(id<MTLBuffer> verts, 
 
 } // namespace
 
-bool rtBuildEntities(id<MTLCommandBuffer> cb, const std::vector<RtEntityDraw>& in, RtEntities& out) {
+bool rtBuildEntities(M4Cmd* cb, const std::vector<RtEntityDraw>& in, RtEntities& out) {
     out = RtEntities();
     if (!rtAvailable()) return false;
     id<MTLDevice> dev = device();
@@ -474,8 +473,8 @@ bool rtBuildEntities(id<MTLCommandBuffer> cb, const std::vector<RtEntityDraw>& i
         bool f = false;
         for (NSUInteger i = 10; i <= 12; i++) [cv setConstantValue:&f type:MTLDataTypeBool atIndex:i];
         NSError* err = nil;
-        id<MTLFunction> k = [engine().library newFunctionWithName:@"rt_entity_vertices" constantValues:cv error:&err];
-        if (k) g_entKernel = [dev newComputePipelineStateWithFunction:k error:&err];
+        id<MTLFunction> k = m4::function(engine().library, @"rt_entity_vertices", cv, &err);
+        if (k) g_entKernel = m4::computePipeline(k, &err);
         if (!g_entKernel) log("rt: entity kernel: %s", err ? err.localizedDescription.UTF8String : "missing");
     }
     if (!g_entKernel) return false;
@@ -491,17 +490,19 @@ bool rtBuildEntities(id<MTLCommandBuffer> cb, const std::vector<RtEntityDraw>& i
         memset(g_entDummyDraws.contents, 0, sizeof(EntDraw));
         g_entDummyTex = [dev newBufferWithLength:16 options:MTLResourceStorageModeShared];
         memset(g_entDummyTex.contents, 0, 16);
-        MTLPrimitiveAccelerationStructureDescriptor* pd = entDescriptor(g_entDummyVerts, 1);
+        MTL4PrimitiveAccelerationStructureDescriptor* pd = entDescriptor(g_entDummyVerts, 1);
         MTLAccelerationStructureSizes sz = [dev accelerationStructureSizesWithDescriptor:pd];
         g_entDummy = [dev newAccelerationStructureWithSize:sz.accelerationStructureSize];
         id<MTLBuffer> scratch = [dev newBufferWithLength:std::max<size_t>(sz.buildScratchBufferSize, 256) options:MTLResourceStorageModePrivate];
         if (g_entDummy) {
-            id<MTLAccelerationStructureCommandEncoder> e = [cb accelerationStructureCommandEncoder];
+            M4Compute* e = [cb accelerationStructureCommandEncoder];
             e.label = @"rt entities (placeholder)";
+            id<MTLBuffer> idx = g_quadIndices;
+            [cb resident:idx];
+            [cb resident:g_entDummyVerts];
             [e buildAccelerationStructure:g_entDummy descriptor:pd scratchBuffer:scratch scratchBufferOffset:0];
             [e endEncoding];
-            id<MTLBuffer> idx = ((MTLAccelerationStructureTriangleGeometryDescriptor*)pd.geometryDescriptors[0]).indexBuffer;
-            [cb addCompletedHandler:^(id<MTLCommandBuffer>) { (void)scratch; (void)idx; }];
+            [cb addCompletedHandler:^(M4Cmd*) { (void)scratch; (void)idx; }];
         }
     }
     if (!g_entDummy) return false;
@@ -581,7 +582,7 @@ bool rtBuildEntities(id<MTLCommandBuffer> cb, const std::vector<RtEntityDraw>& i
 
     MTLComputePassDescriptor* cp = [MTLComputePassDescriptor computePassDescriptor];
     profCompute(cp, "rt entity vertices");
-    id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoderWithDescriptor:cp];
+    M4Compute* ce = [cb computeCommandEncoderWithDescriptor:cp];
     ce.label = @"rt entity vertices";
     [ce setComputePipelineState:g_entKernel];
     [ce setBuffer:s.src offset:0 atIndex:0];
@@ -592,7 +593,9 @@ bool rtBuildEntities(id<MTLCommandBuffer> cb, const std::vector<RtEntityDraw>& i
     [ce dispatchThreads:MTLSizeMake(total, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
     [ce endEncoding];
 
-    MTLPrimitiveAccelerationStructureDescriptor* pd = entDescriptor(s.verts, total / 4);
+    MTL4PrimitiveAccelerationStructureDescriptor* pd = entDescriptor(s.verts, total / 4);
+    [cb resident:g_quadIndices];
+    [cb resident:s.verts];
     MTLAccelerationStructureSizes sz = [dev accelerationStructureSizesWithDescriptor:pd];
     int slot = (int)(frame % kFramesInFlight);
     // Entities move every frame but mostly keep their triangles: refit last frame's
@@ -610,7 +613,7 @@ bool rtBuildEntities(id<MTLCommandBuffer> cb, const std::vector<RtEntityDraw>& i
                              MTLResourceStorageModePrivate);
     MTLAccelerationStructurePassDescriptor* ap = [MTLAccelerationStructurePassDescriptor accelerationStructurePassDescriptor];
     profAccel(ap, refit ? "rt entities refit" : "rt entities");
-    id<MTLAccelerationStructureCommandEncoder> e = [cb accelerationStructureCommandEncoderWithDescriptor:ap];
+    M4Compute* e = [cb accelerationStructureCommandEncoderWithDescriptor:ap];
     e.label = refit ? @"rt entities refit" : @"rt entities";
     if (refit) {
         [e refitAccelerationStructure:prev->as descriptor:pd destination:s.as scratchBuffer:s.scratch scratchBufferOffset:0];
@@ -622,8 +625,8 @@ bool rtBuildEntities(id<MTLCommandBuffer> cb, const std::vector<RtEntityDraw>& i
     [e endEncoding];
     s.triangles = total / 2;
     g_entPrev = slot;
-    id<MTLBuffer> idx = ((MTLAccelerationStructureTriangleGeometryDescriptor*)pd.geometryDescriptors[0]).indexBuffer;
-    [cb addCompletedHandler:^(id<MTLCommandBuffer>) { (void)idx; }];
+    id<MTLBuffer> idx = g_quadIndices;
+    [cb addCompletedHandler:^(M4Cmd*) { (void)idx; }];
 
     out.as = s.as;
     out.verts = s.verts;

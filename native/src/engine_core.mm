@@ -26,8 +26,8 @@ bool engineInit(const void* metallib, size_t metallibSize, int flags) {
     g_engine = new Engine();
     Engine& e = *g_engine;
     e.device = dev;
-    e.queue = [dev newCommandQueueWithMaxCommandBufferCount:64];
-    e.queue.label = @"metal189";
+    if (!m4::init(dev, nil, nil)) return false;
+    e.queue = m4::mainQueue();
     e.inflight = dispatch_semaphore_create(kFramesInFlight);
     e.supportsRaytracing = dev.supportsRaytracing;
     e.rtAccelerated = dev.supportsRaytracing && [dev supportsFamily:MTLGPUFamilyApple9];
@@ -40,6 +40,7 @@ bool engineInit(const void* metallib, size_t metallibSize, int flags) {
             log("failed to load shader library: %s", err.localizedDescription.UTF8String);
             return false;
         }
+        m4::setDefaultLibrary(e.library);
     }
     for (int i = 0; i < kFramesInFlight; i++) e.frames[i].init(dev, i);
     if (!executorInit()) return false;
@@ -123,7 +124,7 @@ struct Presenter {
     uint64_t seq = 0, presentedSeq = 0;
     int current = -1;          // ring slot the open frame renders into
     int lastFinished = -1;     // most recent completed slot (for readbacks)
-    id<MTLCommandQueue> queue = nil;
+    M4Queue* queue = nil;
     std::thread thread;
     bool running = false;
     int w = 0, h = 0;
@@ -132,7 +133,7 @@ static Presenter g_pres;
 
 void setVSync(bool on) { g_vsync = on; }
 
-static void blitToDrawable(id<MTLCommandBuffer> cb, id<MTLTexture> src, id<CAMetalDrawable> drawable, bool flipped = false) {
+static void blitToDrawable(M4Cmd* cb, id<MTLTexture> src, id<CAMetalDrawable> drawable, bool flipped = false) {
     if (g_optPresentSkip) return;   // benchmarking (option 101): what presenting costs
     id<MTLTexture> dst = drawable.texture;
     static id<MTLRenderPipelineState> pso = nil;
@@ -143,7 +144,7 @@ static void blitToDrawable(id<MTLCommandBuffer> cb, id<MTLTexture> src, id<CAMet
         d.fragmentFunction = [engine().library newFunctionWithName:@"present_fragment"];
         d.colorAttachments[0].pixelFormat = dst.pixelFormat;
         NSError* err = nil;
-        pso = [device() newRenderPipelineStateWithDescriptor:d error:&err];
+        pso = m4::renderPipeline(d, &err);
         if (!pso) log("present pipeline: %s", err.localizedDescription.UTF8String);
         psoFormat = dst.pixelFormat;
     }
@@ -152,7 +153,7 @@ static void blitToDrawable(id<MTLCommandBuffer> cb, id<MTLTexture> src, id<CAMet
         rp.colorAttachments[0].texture = dst;
         rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
         rp.colorAttachments[0].storeAction = MTLStoreActionStore;
-        id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
+        M4Render* e = [cb renderCommandEncoderWithDescriptor:rp];
         e.label = @"present";
         [e setRenderPipelineState:pso];
         NSUInteger w = std::min(dst.width, src.width), h = std::min(dst.height, src.height);
@@ -166,7 +167,7 @@ static void blitToDrawable(id<MTLCommandBuffer> cb, id<MTLTexture> src, id<CAMet
         [e endEncoding];
         return;
     }
-    id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+    M4Compute* blit = [cb blitCommandEncoder];
     NSUInteger w = std::min(dst.width, src.width), h = std::min(dst.height, src.height);
     [blit copyFromTexture:src sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
                sourceSize:MTLSizeMake(w, h, 1) toTexture:dst destinationSlice:0 destinationLevel:0
@@ -201,14 +202,14 @@ static void presenterLoop() {
                 srcFlipped = g_pres.flipped[slot];
                 if (g_pres.hasInterp[slot]) generated = g_pres.interp[slot];
             }
-            id<MTLCommandBuffer> cb = [g_pres.queue commandBuffer];
+            M4Cmd* cb = [g_pres.queue commandBuffer];
             cb.label = @"present";
             if (generated) {
                 // frame interpolation: the generated frame now, the rendered one half a frame later
                 // (display-synced while interpolating, so neither tears). One drawable at a time:
                 // holding two of the layer's three made nextDrawable wait up to its 1 s timeout.
                 double due = CACurrentMediaTime() + interpFrameInterval() * 0.5;
-                id<MTLCommandBuffer> first = [g_pres.queue commandBuffer];
+                M4Cmd* first = [g_pres.queue commandBuffer];
                 first.label = @"present generated";
                 blitToDrawable(first, generated, drawable);
                 [first presentDrawable:drawable];
@@ -224,7 +225,7 @@ static void presenterLoop() {
                 blitToDrawable(cb, src, drawable, srcFlipped);
                 [cb presentDrawable:drawable];
             }
-            [cb addCompletedHandler:^(id<MTLCommandBuffer>) {
+            [cb addCompletedHandler:^(M4Cmd*) {
                 std::lock_guard<std::mutex> lk(g_pres.m);
                 if (g_pres.state[slot] == SS_PRESENTING) g_pres.state[slot] = SS_FREE;
                 g_pres.cv.notify_all();
@@ -344,7 +345,7 @@ id<MTLTexture> screenForReadback(bool* flipped) {
 
 static void startPresenter() {
     if (g_pres.running) return;
-    g_pres.queue = [engine().device newCommandQueue];
+    g_pres.queue = m4::newQueue(@"metal189 present");
     g_pres.running = true;
     g_pres.thread = std::thread(presenterLoop);
     g_pres.thread.detach(); // lives for the whole process
@@ -352,7 +353,7 @@ static void startPresenter() {
 
 // Called when the frame's command buffer is encoded: wires the screen slot
 // into presentation. Synchronous (vsync) frames present from `cb` itself.
-static void present(id<MTLCommandBuffer> cb) {
+static void present(M4Cmd* cb) {
     Engine& e = engine();
     int slot = g_pres.current;
     bool rendered = e.screenDirty && slot >= 0;
@@ -403,7 +404,7 @@ static void present(id<MTLCommandBuffer> cb) {
         }
     }
     if (!g_optPresent || !layer) {
-        [cb addCompletedHandler:^(id<MTLCommandBuffer>) {
+        [cb addCompletedHandler:^(M4Cmd*) {
             std::lock_guard<std::mutex> lk(g_pres.m);
             g_pres.state[slot] = SS_FREE;
             g_pres.lastFinished = slot;
@@ -428,7 +429,7 @@ static void present(id<MTLCommandBuffer> cb) {
             blitToDrawable(cb, g_pres.color[slot], drawable, g_pres.flipped[slot]);
             [cb presentDrawable:drawable];
         }
-        [cb addCompletedHandler:^(id<MTLCommandBuffer>) {
+        [cb addCompletedHandler:^(M4Cmd*) {
             std::lock_guard<std::mutex> lk(g_pres.m);
             g_pres.state[slot] = SS_FREE;
             g_pres.lastFinished = slot;
@@ -437,7 +438,7 @@ static void present(id<MTLCommandBuffer> cb) {
         return;
     }
     startPresenter();
-    [cb addCompletedHandler:^(id<MTLCommandBuffer>) {
+    [cb addCompletedHandler:^(M4Cmd*) {
         std::lock_guard<std::mutex> lk(g_pres.m);
         // Older finished frames that were never shown are superseded.
         for (int i = 0; i < kScreenRing; i++) if (g_pres.state[i] == SS_READY) g_pres.state[i] = SS_FREE;
@@ -448,9 +449,9 @@ static void present(id<MTLCommandBuffer> cb) {
     }];
 }
 
-static id<MTLCommandBuffer> encode(const uint8_t* cmds, size_t len) {
+static M4Cmd* encode(const uint8_t* cmds, size_t len) {
     Engine& e = engine();
-    id<MTLCommandBuffer> cb = [e.queue commandBuffer];
+    M4Cmd* cb = [e.queue commandBuffer];
     profBeginFrame(cb);
     encodePendingResourceWork(cb);
     executeFrame(cb, cmds, len);
@@ -463,7 +464,7 @@ void endFrame(const uint8_t* cmds, size_t len) {
     @autoreleasepool {
         uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         g_waitNs = 0;
-        id<MTLCommandBuffer> cb = encode(cmds, len);
+        M4Cmd* cb = encode(cmds, len);
         cb.label = @"frame";
         present(cb);
         if (g_optGpuStats) {
@@ -482,7 +483,7 @@ void endFrame(const uint8_t* cmds, size_t len) {
             }
         }
         dispatch_semaphore_t sem = e.inflight;
-        [cb addCompletedHandler:^(id<MTLCommandBuffer> b) {
+        [cb addCompletedHandler:^(M4Cmd* b) {
             if (b.status == MTLCommandBufferStatusError) log("command buffer error: %s", b.error.localizedDescription.UTF8String);
             double gpu = (b.GPUEndTime - b.GPUStartTime) * 1000.0;
             static double acc = 0; static int n = 0;
@@ -504,7 +505,7 @@ void endFrame(const uint8_t* cmds, size_t len) {
 void submitPartial(const uint8_t* cmds, size_t len) {
     Engine& e = engine();
     @autoreleasepool {
-        id<MTLCommandBuffer> cb = encode(cmds, len);
+        M4Cmd* cb = encode(cmds, len);
         cb.label = @"partial";
         [cb commit];
         [cb waitUntilCompleted];

@@ -8,12 +8,12 @@ SHADERS   := $(wildcard shaders/*.metal)
 AIR       := $(patsubst shaders/%.metal,$(BUILD)/air/%.air,$(SHADERS))
 
 CXXFLAGS  := -std=c++20 -O2 -g -fobjc-arc -fvisibility=hidden -Wall -Wextra -Wno-unused-parameter \
-             -mmacosx-version-min=14.0 -arch arm64 -arch x86_64 \
+             -mmacosx-version-min=26.0 -arch arm64 -arch x86_64 \
              -I$(JAVA_HOME)/include -I$(JAVA_HOME)/include/darwin -Isrc -Ishaders
-LDFLAGS   := -dynamiclib -arch arm64 -arch x86_64 -mmacosx-version-min=14.0 \
+LDFLAGS   := -dynamiclib -arch arm64 -arch x86_64 -mmacosx-version-min=26.0 \
              -framework Cocoa -framework Metal -framework MetalFX -framework QuartzCore -framework CoreVideo \
              -framework IOKit -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -install_name @rpath/libmetal189.dylib
-MTLFLAGS  := -std=metal3.1 -O3 -ffast-math -Ishaders -Wall
+MTLFLAGS  := -std=metal4.0 -O3 -ffast-math -Ishaders -Wall
 
 all: $(BUILD)/libmetal189.dylib $(BUILD)/metal189.metallib
 
@@ -31,15 +31,15 @@ $(BUILD)/air/%.air: shaders/%.metal $(wildcard shaders/*.h)
 $(BUILD)/metal189.metallib: $(AIR)
 	xcrun -sdk macosx metallib $(AIR) -o $@
 
-# ---- iOS (experimental, for launchers such as PojavLauncher): arm64, iOS 17 (Metal 3.1) ----
+# ---- iOS (experimental, for launchers such as PojavLauncher): arm64, iOS 26 (Metal 4) ----
 IOS_BUILD    := build-ios
 IOS_SDK      := $(shell xcrun --sdk iphoneos --show-sdk-path)
 IOS_OBJ      := $(patsubst src/%.mm,$(IOS_BUILD)/obj/%.o,$(SRC))
 IOS_AIR      := $(patsubst shaders/%.metal,$(IOS_BUILD)/air/%.air,$(SHADERS))
 IOS_CXXFLAGS := -std=c++20 -O2 -g -fobjc-arc -fvisibility=hidden -Wall -Wextra -Wno-unused-parameter \
-                -isysroot $(IOS_SDK) -miphoneos-version-min=17.0 -arch arm64 \
+                -isysroot $(IOS_SDK) -miphoneos-version-min=26.0 -arch arm64 \
                 -I$(JAVA_HOME)/include -I$(JAVA_HOME)/include/darwin -Isrc -Ishaders
-IOS_LDFLAGS  := -dynamiclib -isysroot $(IOS_SDK) -miphoneos-version-min=17.0 -arch arm64 \
+IOS_LDFLAGS  := -dynamiclib -isysroot $(IOS_SDK) -miphoneos-version-min=26.0 -arch arm64 \
                 -framework Foundation -framework UIKit -framework Metal -framework MetalFX -framework QuartzCore \
                 -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers \
                 -install_name @rpath/libmetal189.dylib

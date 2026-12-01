@@ -123,8 +123,8 @@ bool init() {
     for (NSUInteger i = 10; i <= 12; i++) [cv setConstantValue:&f type:MTLDataTypeBool atIndex:i];
     NSError* err = nil;
     auto kernel = [&](NSString* name) -> id<MTLComputePipelineState> {
-        id<MTLFunction> fn = [engine().library newFunctionWithName:name constantValues:cv error:&err];
-        return fn ? [dev newComputePipelineStateWithFunction:fn error:&err] : nil;
+        id<MTLFunction> fn = m4::function(engine().library, name, cv, &err);
+        return fn ? m4::computePipeline(fn, &err) : nil;
     };
     g_accum = kernel(@"voxel_accum_kernel");
     g_resolve = kernel(@"voxel_resolve_kernel");
@@ -177,7 +177,7 @@ void voxelsRelease() {
     g_scratch = g_dummy = nil;
 }
 
-bool voxelsUpdate(id<MTLCommandBuffer> cb, double camX, double camY, double camZ, id<MTLTexture> atlas, bool light, bool lights,
+bool voxelsUpdate(M4Cmd* cb, double camX, double camY, double camZ, id<MTLTexture> atlas, bool light, bool lights,
                   VoxelScene& out) {
     out = VoxelScene();
     if (!atlas || !init()) return false;
@@ -215,7 +215,7 @@ bool voxelsUpdate(id<MTLCommandBuffer> cb, double camX, double camY, double camZ
         if ((int)jobs.size() > kMaxUpdatesPerFrame) jobs.resize(kMaxUpdatesPerFrame);
         MTLComputePassDescriptor* cp = [MTLComputePassDescriptor computePassDescriptor];
         profCompute(cp, "voxels");
-        id<MTLComputeCommandEncoder> e = [cb computeCommandEncoderWithDescriptor:cp];
+        M4Compute* e = [cb computeCommandEncoderWithDescriptor:cp];
         e.label = @"voxels";
         // what each block's quads cover, into the section's scratch
         [e setComputePipelineState:g_accum];
@@ -317,13 +317,13 @@ bool voxelsUpdate(id<MTLCommandBuffer> cb, double camX, double camY, double camZ
         }
         if (g_listOrigin[0] != ox || g_listOrigin[1] != oy || g_listOrigin[2] != oz) g_listValid = false;
         if (g_lights && g_lightCount && g_lightGrid && !g_listValid) {
-            id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
+            M4Compute* b = [cb blitCommandEncoder];
             b.label = @"light list reset";
             [b fillBuffer:g_lightCount range:NSMakeRange(0, 16) value:0];
             [b endEncoding];
             MTLComputePassDescriptor* cp = [MTLComputePassDescriptor computePassDescriptor];
             profCompute(cp, "light list");
-            id<MTLComputeCommandEncoder> e = [cb computeCommandEncoderWithDescriptor:cp];
+            M4Compute* e = [cb computeCommandEncoderWithDescriptor:cp];
             e.label = @"light list";
             [e setComputePipelineState:g_listK];
             [e setTexture:g_props atIndex:0];
@@ -390,7 +390,7 @@ bool voxelsUpdate(id<MTLCommandBuffer> cb, double camX, double camY, double camZ
         if ((!active.empty() && g_floodRemaining > 0) || !cleared.empty()) {
             MTLComputePassDescriptor* cp = [MTLComputePassDescriptor computePassDescriptor];
             profCompute(cp, "coloured light");
-            id<MTLComputeCommandEncoder> e = [cb computeCommandEncoderWithDescriptor:cp];
+            M4Compute* e = [cb computeCommandEncoderWithDescriptor:cp];
             e.label = @"coloured light";
             [e setComputePipelineState:g_floodK];
             [e setTexture:g_props atIndex:0];

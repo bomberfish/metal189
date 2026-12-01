@@ -164,19 +164,21 @@ public final class TestDriver {
                 leavingDimension = false;
                 return true;
             case "capturescreen": {
-                // the screen's image as presented (engine screen target)
-                boolean ok = Native.capture(0, new File(a[1]).getAbsolutePath());
-                Native.LOG.info("metal189-test capturescreen {} -> {}", a[1], ok ? "ok" : "FAILED");
+                // the screen's image as presented (engine screen target); the path is the rest of the line
+                String path = line.substring(line.indexOf(' ') + 1).trim();
+                boolean ok = Native.capture(0, new File(path).getAbsolutePath());
+                Native.LOG.info("metal189-test capturescreen {} -> {}", path, ok ? "ok" : "FAILED");
                 return true;
             }
             case "capture": {
+                String path = line.substring(line.indexOf(' ') + 1).trim();   // may contain spaces
                 if (metal189.core.Settings.reference()) {
-                    pendingCapture = a[1]; // taken from the next frame, before its swap
+                    pendingCapture = path; // taken from the next frame, before its swap
                     waitFrames = 1;
                     return false;
                 }
-                boolean ok = Capture.metalFramebuffer(new File(a[1]).getAbsolutePath());
-                Native.LOG.info("metal189-test capture {} -> {}", a[1], ok ? "ok" : "FAILED");
+                boolean ok = Capture.metalFramebuffer(new File(path).getAbsolutePath());
+                Native.LOG.info("metal189-test capture {} -> {}", path, ok ? "ok" : "FAILED");
                 return true;
             }
             case "world": {

@@ -26,22 +26,13 @@ It is an OptiFine replacement: if OptiFine is installed too, metal189 stays disa
 **Required**
 
 * A Mac with Apple silicon (M1 or later).
-* macOS 14 Sonoma or newer (the shaders are Metal 3.1).
+* macOS 26 Tahoe or newer: the engine is written for Metal 4 (MTL4 command queues and
+  buffers, argument tables, residency sets, the MTL4 compiler, MetalFX for Metal 4) and its
+  shaders are Metal Shading Language 4.0.
 * Minecraft 1.8.9 with Forge 11.15.1.x (for example a Prism Launcher instance) and a
   Java 8 runtime. An arm64 Java 8 such as Zulu 8 is best; x86_64 Java under Rosetta
   also runs, since the native library is universal.
 * No OptiFine in the same instance (metal189 replaces it).
-
-**Recommended: macOS 26 or newer.** Several features need it, mostly MetalFX:
-
-| Feature | Needs |
-|---|---|
-| Baseline renderer, shaders pipeline, MetalFX spatial and temporal upscaling | macOS 14 |
-| Ray tracing (shadows, reflections, AO, GI, entities) | macOS 14; macOS 15 or newer recommended (residency sets) |
-| MetalFX Denoised upscaling (ray-reconstruction-style denoiser) | macOS 26 |
-| MetalFX Frame Interpolation | macOS 26 |
-
-On older macOS versions those settings switch themselves off.
 
 **Which chip for what**
 
@@ -140,7 +131,7 @@ and shader library inside; the `-dev` jar next to it is the deobfuscated build).
 ### iOS (experimental)
 
 `./gradlew iosJar` builds `build/libs/metal189-<version>-ios.jar`: the same mod with an
-arm64 iOS native library (iOS 17+, ad-hoc signed) and an iOS shader library, for
+arm64 iOS native library (iOS 26+, ad-hoc signed) and an iOS shader library, for
 launchers that run Forge 1.8.9 on iOS. It unpacks its natives inside the app's
 container (`$HOME/Library/Caches/metal189`). Tested under Amethyst on an iPad Pro (M5,
 iPadOS 27): 120 fps (the display's limit) at 2816×1940, 42–47 fps with shaders.

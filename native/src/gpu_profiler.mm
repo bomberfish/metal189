@@ -67,13 +67,13 @@ int reserve(const char* name) {
 
 bool profEnabled() { return g_optGpuStats && g_buf; }
 
-void profBeginFrame(id<MTLCommandBuffer> cb) {
+void profBeginFrame(M4Cmd* cb) {
     if (!g_optGpuStats || !init()) return;
     g_slot = (g_slot + 1) % kSlots;
     g_used = 0;
     g_names[g_slot].clear();
     int slot = g_slot;
-    [cb addCompletedHandler:^(id<MTLCommandBuffer>) {
+    [cb addCompletedHandler:^(M4Cmd*) {
         size_t n = g_names[slot].size();
         if (!n) return;
         NSData* data = [g_buf resolveCounterRange:NSMakeRange((NSUInteger)slot * kMaxSamples, n * 2)];

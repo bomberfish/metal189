@@ -13,7 +13,7 @@ extern bool g_optGpuStats;
 namespace {
 
 struct State {
-    id interpolator = nil;   // id<MTLFXFrameInterpolator> (macOS 26)
+    id interpolator = nil;   // id<MTL4FXFrameInterpolator> (macOS 26)
     int w = 0, h = 0;
     MTLPixelFormat format = MTLPixelFormatInvalid;
     id<MTLTexture> world = nil, depth = nil, motion = nil, ui = nil, prev = nil;
@@ -52,7 +52,7 @@ bool ensure(int w, int h, MTLPixelFormat f, int worldW, int worldH, MTLPixelForm
         if (!S.uiKernel) {
             NSError* err = nil;
             id<MTLFunction> fn = [engine().library newFunctionWithName:@"interp_ui_kernel"];
-            if (fn) S.uiKernel = [dev newComputePipelineStateWithFunction:fn error:&err];
+            if (fn) S.uiKernel = m4::computePipeline(fn, &err);
             if (!S.uiKernel) return false;
         }
         MTLFXFrameInterpolatorDescriptor* d = [MTLFXFrameInterpolatorDescriptor new];
@@ -65,7 +65,7 @@ bool ensure(int w, int h, MTLPixelFormat f, int worldW, int worldH, MTLPixelForm
         d.inputHeight = h;
         d.outputWidth = w;
         d.outputHeight = h;
-        id<MTLFXFrameInterpolator> fi = [d newFrameInterpolatorWithDevice:dev];
+        id<MTL4FXFrameInterpolator> fi = [d newFrameInterpolatorWithDevice:dev compiler:m4::compiler()];
         if (!fi) {
             log("metalfx: no frame interpolator for %dx%d", w, h);
             return false;
@@ -122,19 +122,19 @@ void interpCaptured(const simd_float4x4& proj, const simd_float4x4& view, bool c
 MTLTextureUsage interpOutputUsage() {
     MTLTextureUsage u = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
     if (@available(macOS 26.0, iOS 26.0, *)) {
-        if (S.interpolator) u |= ((id<MTLFXFrameInterpolator>)S.interpolator).outputTextureUsage;
+        if (S.interpolator) u |= ((id<MTL4FXFrameInterpolator>)S.interpolator).outputTextureUsage;
     }
     return u;
 }
 
-bool interpEncode(id<MTLCommandBuffer> cb, id<MTLTexture> finalFrame, id<MTLTexture> out) {
+bool interpEncode(M4Cmd* cb, id<MTLTexture> finalFrame, id<MTLTexture> out) {
     bool captured = S.captured;
     S.captured = false;
     double now = CACurrentMediaTime();
     if (S.lastTime > 0) S.interval = S.interval * 0.9 + std::min(now - S.lastTime, 0.25) * 0.1;
     S.lastTime = now;
     if (@available(macOS 26.0, iOS 26.0, *)) {
-        id<MTLFXFrameInterpolator> fi = (id<MTLFXFrameInterpolator>)S.interpolator;
+        id<MTL4FXFrameInterpolator> fi = (id<MTL4FXFrameInterpolator>)S.interpolator;
         bool fits = fi && finalFrame && out && (int)finalFrame.width == S.w && (int)finalFrame.height == S.h &&
                     finalFrame.pixelFormat == S.format && out.pixelFormat == S.format;
         if (!captured || !fits) {
@@ -161,7 +161,7 @@ bool interpEncode(id<MTLCommandBuffer> cb, id<MTLTexture> finalFrame, id<MTLText
         }
         if (generate) {
             // the UI layer: whatever was drawn over the captured world since
-            id<MTLComputeCommandEncoder> c = [cb computeCommandEncoder];
+            M4Compute* c = [cb computeCommandEncoder];
             c.label = @"interp ui";
             [c setComputePipelineState:S.uiKernel];
             [c setTexture:finalFrame atIndex:0];
@@ -189,10 +189,15 @@ bool interpEncode(id<MTLCommandBuffer> cb, id<MTLTexture> finalFrame, id<MTLText
             fi.aspectRatio = P.columns[1][1] / P.columns[0][0];
             fi.deltaTime = (float)S.interval;
             fi.shouldResetHistory = NO;
-            [fi encodeToCommandBuffer:cb];
+            for (NSString* key in @[@"colorTexture", @"prevColorTexture", @"depthTexture", @"motionTexture", @"outputTexture",
+                                    @"uiTexture"]) {
+                if ([(id)fi respondsToSelector:NSSelectorFromString(key)]) [cb resident:[(id)fi valueForKey:key]];
+            }
+            fi.fence = [cb fence];
+            [fi encodeToCommandBuffer:cb.mtl];
         }
         // this frame becomes the next one's previous
-        id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
+        M4Compute* b = [cb blitCommandEncoder];
         b.label = @"interp keep frame";
         [b copyFromTexture:finalFrame toTexture:S.prev];
         // debug view 30: the generated frame in the rendered one's place (for captures)

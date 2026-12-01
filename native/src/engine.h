@@ -1,6 +1,7 @@
 // metal189: engine internals shared between native translation units.
 #pragma once
 #import "m189.h"
+#import "m4.h"
 #include <vector>
 
 namespace m189 {
@@ -32,7 +33,7 @@ struct FrameResources {
 
 struct Engine {
     id<MTLDevice> device = nil;
-    id<MTLCommandQueue> queue = nil;
+    M4Queue* queue = nil;
     id<MTLLibrary> library = nil;
     dispatch_semaphore_t inflight = nullptr;
     bool supportsRaytracing = false;
@@ -44,7 +45,7 @@ struct Engine {
     bool frameOpen = false;
 
     id<CAMetalDrawable> pendingDrawable = nil;
-    id<MTLCommandBuffer> lastCommitted = nil;
+    M4Cmd* lastCommitted = nil;
 
     // Engine-owned stand-in for the GL default framebuffer (Metal orientation).
     id<MTLTexture> screenColor = nil, screenDepth = nil;
@@ -68,7 +69,7 @@ void setVSync(bool on);
 id<CAMetalDrawable> acquireDrawable();
 
 // Implemented by the frame executor.
-void executeFrame(id<MTLCommandBuffer> cb, const uint8_t* cmds, size_t len);
+void executeFrame(M4Cmd* cb, const uint8_t* cmds, size_t len);
 bool executorInit();
 
 // platform_window.mm

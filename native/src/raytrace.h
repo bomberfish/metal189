@@ -30,7 +30,7 @@ void rtRelease();
 // Builds pending section BLASes (budgeted) and, when needed, the TLAS over sections
 // within `radius` blocks of the camera. Returns false when ray tracing is unavailable
 // or nothing is built yet.
-bool rtPrepare(id<MTLCommandBuffer> cb, double camX, double camY, double camZ, float radius, RtScene& out);
+bool rtPrepare(M4Cmd* cb, double camX, double camY, double camZ, float radius, RtScene& out);
 
 // Captured opaque geometry (entities, block entities) for ray tracing: one record per
 // quad draw, as the advanced pipeline collected it.
@@ -61,6 +61,6 @@ struct RtEntities {
 
 // Converts the draws to ray tracing space and builds the structure into `cb`, ahead of
 // the passes that trace it. Returns false when ray tracing is unavailable.
-bool rtBuildEntities(id<MTLCommandBuffer> cb, const std::vector<RtEntityDraw>& draws, RtEntities& out);
+bool rtBuildEntities(M4Cmd* cb, const std::vector<RtEntityDraw>& draws, RtEntities& out);
 
 } // namespace m189

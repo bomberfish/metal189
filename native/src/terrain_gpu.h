@@ -19,7 +19,7 @@ struct TerrainGpuDraws {
 
 // Encodes the culling of `count` visible sections (ids + vanilla offsets, draw order) into `cb`
 // (a command buffer that runs before the frame's render work). False if unavailable.
-bool terrainGpuCull(id<MTLCommandBuffer> cb, const uint32_t* ids, const simd_float3* offsets, uint32_t count,
+bool terrainGpuCull(M4Cmd* cb, const uint32_t* ids, const simd_float3* offsets, uint32_t count,
                     const simd_float4x4& mv, simd_float3 eye, bool faceCull, const float chunk[16], TerrainGpuDraws& out);
 
 // The 64-quad index pattern a meshlet instance draws (UInt16, 384 indices).

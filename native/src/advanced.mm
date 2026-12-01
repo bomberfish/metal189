@@ -159,14 +159,14 @@ id<MTLFunction> fn(NSString* name, bool alpha = false, bool waving = false, bool
     [cv setConstantValue:&waving type:MTLDataTypeBool atIndex:11];
     [cv setConstantValue:&raytrace type:MTLDataTypeBool atIndex:12];
     NSError* err = nil;
-    id<MTLFunction> f = [engine().library newFunctionWithName:name constantValues:cv error:&err];
+    id<MTLFunction> f = m4::function(engine().library, name, cv, &err);
     if (!f) log("advanced: function %s: %s", name.UTF8String, err.localizedDescription.UTF8String);
     return f;
 }
 
 id<MTLRenderPipelineState> pso(MTLRenderPipelineDescriptor* d) {
     NSError* err = nil;
-    id<MTLRenderPipelineState> p = [device() newRenderPipelineStateWithDescriptor:d error:&err];
+    id<MTLRenderPipelineState> p = m4::renderPipeline(d, &err);
     if (!p) log("advanced: pipeline: %s", err.localizedDescription.UTF8String);
     return p;
 }
@@ -254,7 +254,7 @@ bool initState() {
     {
         NSError* err = nil;
         id<MTLFunction> k = fn(@"cloud_noise_kernel");
-        S.cloudNoiseKernel = k ? [device() newComputePipelineStateWithFunction:k error:&err] : nil;
+        S.cloudNoiseKernel = k ? m4::computePipeline(k, &err) : nil;
         if (!S.cloudNoiseKernel) log("advanced: cloud noise kernel: %s", err ? err.localizedDescription.UTF8String : "missing");
         MTLTextureDescriptor* nd = [MTLTextureDescriptor new];
         nd.textureType = MTLTextureType3D;
@@ -280,13 +280,13 @@ bool initState() {
         MTLSamplerDescriptor* rs = [MTLSamplerDescriptor new];
         rs.minFilter = rs.magFilter = MTLSamplerMinMagFilterLinear;
         rs.sAddressMode = rs.tAddressMode = rs.rAddressMode = MTLSamplerAddressModeRepeat;
-        S.repeatLinear = [device() newSamplerStateWithDescriptor:rs];
+        S.repeatLinear = m4::sampler(rs);
     }
 
     {
         NSError* err = nil;
         id<MTLFunction> k = fn(@"wave_texture_kernel");
-        S.waveKernel = k ? [device() newComputePipelineStateWithFunction:k error:&err] : nil;
+        S.waveKernel = k ? m4::computePipeline(k, &err) : nil;
         if (!S.waveKernel) log("advanced: wave kernel: %s", err ? err.localizedDescription.UTF8String : "missing");
         MTLTextureDescriptor* wd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
                                                                                       width:256 height:256 mipmapped:YES];
@@ -299,13 +299,13 @@ bool initState() {
         sd.mipFilter = MTLSamplerMipFilterLinear;
         sd.sAddressMode = sd.tAddressMode = MTLSamplerAddressModeRepeat;
         sd.maxAnisotropy = 8;
-        S.waveSampler = [device() newSamplerStateWithDescriptor:sd];
+        S.waveSampler = m4::sampler(sd);
     }
 
     {
         NSError* err = nil;
         id<MTLFunction> k = fn(@"exposure_kernel");
-        S.exposureKernel = k ? [device() newComputePipelineStateWithFunction:k error:&err] : nil;
+        S.exposureKernel = k ? m4::computePipeline(k, &err) : nil;
         S.exposureState = [device() newBufferWithLength:16 options:MTLResourceStorageModeShared];
         memset(S.exposureState.contents, 0, 16);
     }
@@ -454,15 +454,15 @@ bool initState() {
     sd.minFilter = sd.magFilter = MTLSamplerMinMagFilterLinear;
     sd.compareFunction = MTLCompareFunctionLessEqual;
     sd.sAddressMode = sd.tAddressMode = MTLSamplerAddressModeClampToEdge;
-    S.shadowCmp = [device() newSamplerStateWithDescriptor:sd];
+    S.shadowCmp = m4::sampler(sd);
     MTLSamplerDescriptor* lin = [MTLSamplerDescriptor new];
     lin.minFilter = lin.magFilter = MTLSamplerMinMagFilterLinear;
     lin.sAddressMode = lin.tAddressMode = MTLSamplerAddressModeClampToEdge;
-    S.linearClamp = [device() newSamplerStateWithDescriptor:lin];
+    S.linearClamp = m4::sampler(lin);
     MTLSamplerDescriptor* pt = [MTLSamplerDescriptor new];
     pt.minFilter = pt.magFilter = MTLSamplerMinMagFilterNearest;
     pt.sAddressMode = pt.tAddressMode = MTLSamplerAddressModeClampToEdge;
-    S.pointClamp = [device() newSamplerStateWithDescriptor:pt];
+    S.pointClamp = m4::sampler(pt);
     S.init = S.lightPso[0] && S.tonemapPso && S.gTerrain[0];
     return S.init;
 }
@@ -591,7 +591,7 @@ id<MTLBuffer> quadIndices(uint32_t quads) {
     return b;
 }
 
-simd_float4x4 m4(const float* f) { simd_float4x4 m; memcpy(&m, f, sizeof m); return m; }
+simd_float4x4 mat4f(const float* f) { simd_float4x4 m; memcpy(&m, f, sizeof m); return m; }
 
 // Section transform: same float math as glTranslatef + the chunk matrix.
 void sectionMatrix(const simd_float4x4& mv, float ox, float oy, float oz, float* out) {
@@ -683,7 +683,7 @@ simd_float4x4 shadowMatrixAt(const EnvCmd& env, simd_float3 sunWorld, float radi
 
 const AdvLitContext& advancedLitContext() { return S.lit; }
 
-void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTexture> outDepth) {
+void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTexture> outDepth) {
     if (!color || !outDepth || !initState() || !g_materials || !w.hasEnv) return;
     // MetalFX upscaling: the scene renders at a fraction of the output resolution (W x H),
     // MetalFX brings it to the output (OW x OH), and the post-processing runs there
@@ -717,9 +717,9 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
 
     // ---- frame constants ----
     AdvFrame fr{};
-    fr.proj = m4(env.proj);
+    fr.proj = mat4f(env.proj);
     fr.invProj = simd_inverse(fr.proj);
-    fr.view = m4(env.view);
+    fr.view = mat4f(env.view);
     fr.invView = simd_inverse(fr.view);
     float ang = env.celestialAngle * 2.0f * (float)M_PI;
     simd_float3 sun = simd_make_float3(-sinf(ang), cosf(ang), 0.0f);
@@ -865,7 +865,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
         }
         if (rtBuildEntities(cb, draws, ents) && ents.triangles) features |= ADV_RT_ENTITIES;
     }
-    auto bindEntities = [&](id<MTLRenderCommandEncoder> e) {
+    auto bindEntities = [&](M4Render* e) {
         if (!ents.as) return;
         [e setFragmentAccelerationStructure:ents.as atBufferIndex:12];
         [e setFragmentBuffer:ents.verts offset:0 atIndex:13];
@@ -942,13 +942,13 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
         rp.depthAttachment.storeAction = MTLStoreActionStore;
         if (!shadowRefresh) {
             // the kept terrain shadows, for this frame's entities to be drawn over
-            id<MTLBlitCommandEncoder> bc = [cb blitCommandEncoder];
+            M4Compute* bc = [cb blitCommandEncoder];
             bc.label = @"shadow terrain copy";
             [bc copyFromTexture:S.shadowTerrainMap toTexture:S.shadowMap];
             [bc endEncoding];
         }
         profRender(rp, "shadow");
-        id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
+        M4Render* e = [cb renderCommandEncoderWithDescriptor:rp];
         e.label = shadowRefresh ? @"shadow terrain" : @"shadow";
         [e setDepthStencilState:S.depthWrite];
         [e setCullMode:MTLCullModeNone];
@@ -995,7 +995,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
         if (shadowRefresh) {
             // the terrain is kept; this frame's entities go over a copy
             [e endEncoding];
-            id<MTLBlitCommandEncoder> bc = [cb blitCommandEncoder];
+            M4Compute* bc = [cb blitCommandEncoder];
             bc.label = @"shadow terrain copy";
             [bc copyFromTexture:S.shadowTerrainMap toTexture:S.shadowMap];
             [bc endEncoding];
@@ -1046,7 +1046,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
             wp.depthAttachment.clearDepth = 1.0;
             wp.depthAttachment.storeAction = MTLStoreActionStore;
             profRender(wp, "water shadow");
-            id<MTLRenderCommandEncoder> we = [cb renderCommandEncoderWithDescriptor:wp];
+            M4Render* we = [cb renderCommandEncoderWithDescriptor:wp];
             we.label = @"water shadow";
             [we setRenderPipelineState:S.shadowWater];
             [we setDepthStencilState:S.depthWrite];
@@ -1097,7 +1097,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
             gp.colorAttachments[1].clearColor = MTLClearColorMake(1, 1, 1, 1);
             gp.colorAttachments[1].storeAction = MTLStoreActionStore;
             profRender(gp, "glass shadow");
-            id<MTLRenderCommandEncoder> ge = [cb renderCommandEncoderWithDescriptor:gp];
+            M4Render* ge = [cb renderCommandEncoderWithDescriptor:gp];
             ge.label = @"glass shadow";
             [ge setRenderPipelineState:S.shadowGlass];
             [ge setCullMode:MTLCullModeNone];
@@ -1144,7 +1144,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
             rp.stencilAttachment.storeAction = MTLStoreActionStore;
         }
         profRender(rp, "gbuffer");
-        id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
+        M4Render* e = [cb renderCommandEncoderWithDescriptor:rp];
         e.label = @"gbuffer";
         [e setDepthStencilState:S.depthWrite];
         [e setCullMode:MTLCullModeBack];
@@ -1248,7 +1248,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
         rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
         rp.colorAttachments[0].storeAction = MTLStoreActionStore;
         profRender(rp, "skylut", true);
-        id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
+        M4Render* e = [cb renderCommandEncoderWithDescriptor:rp];
         e.label = @"skylut";
         [e setRenderPipelineState:S.skyLutPso];
         [e setFragmentBytes:&fr length:sizeof fr atIndex:1];
@@ -1256,7 +1256,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
         [e endEncoding];
         MTLBlitPassDescriptor* bp = [MTLBlitPassDescriptor blitPassDescriptor];
         profBlit(bp, "skylut mips");
-        id<MTLBlitCommandEncoder> b = [cb blitCommandEncoderWithDescriptor:bp];
+        M4Compute* b = [cb blitCommandEncoderWithDescriptor:bp];
         [b generateMipmapsForTexture:S.skyLut];
         [b endEncoding];
     }
@@ -1273,7 +1273,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
         rp.colorAttachments[0].storeAction = MTLStoreActionStore;
         bool rtAo = (features & ADV_RT_AO) != 0;
         profRender(rp, rtAo ? "rtao" : "ssao", true);
-        id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
+        M4Render* e = [cb renderCommandEncoderWithDescriptor:rp];
         e.label = rtAo ? @"rtao" : @"ssao";
         [e setRenderPipelineState:rtAo ? S.rtaoPso : S.ssaoPso];
         [e setFragmentBytes:&fr length:sizeof fr atIndex:1];
@@ -1297,7 +1297,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
             bp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
             bp.colorAttachments[0].storeAction = MTLStoreActionStore;
             profRender(bp, "ao blur", true);
-            id<MTLRenderCommandEncoder> b = [cb renderCommandEncoderWithDescriptor:bp];
+            M4Render* b = [cb renderCommandEncoderWithDescriptor:bp];
             b.label = @"ao blur";
             [b setRenderPipelineState:S.aoBlurPso];
             [b setFragmentBytes:&fr length:sizeof fr atIndex:1];
@@ -1321,7 +1321,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
         rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
         rp.colorAttachments[0].storeAction = MTLStoreActionStore;
         profRender(rp, "gi trace", true);
-        id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
+        M4Render* e = [cb renderCommandEncoderWithDescriptor:rp];
         e.label = @"gi trace";
         [e setRenderPipelineState:rtGi ? S.giTracePso : S.giVoxPso];
         [e setFragmentBytes:&fr length:sizeof fr atIndex:1];
@@ -1383,7 +1383,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
             bp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
             bp.colorAttachments[0].storeAction = MTLStoreActionStore;
             profRender(bp, "gi blur", true);
-            id<MTLRenderCommandEncoder> b = [cb renderCommandEncoderWithDescriptor:bp];
+            M4Render* b = [cb renderCommandEncoderWithDescriptor:bp];
             b.label = @"gi blur";
             [b setRenderPipelineState:S.giBlurPso];
             [b setFragmentBytes:&fr length:sizeof fr atIndex:1];
@@ -1401,7 +1401,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
     id<MTLTexture> cloudMap = S.skyLut;   // placeholder binding when clouds are off
     if (cloudsOn) {
         if (!S.cloudNoiseReady) {
-            id<MTLComputeCommandEncoder> c = [cb computeCommandEncoder];
+            M4Compute* c = [cb computeCommandEncoder];
             c.label = @"cloud noise";
             [c setComputePipelineState:S.cloudNoiseKernel];
             [c setTexture:S.cloudNoise atIndex:0];
@@ -1416,7 +1416,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
         rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
         rp.colorAttachments[0].storeAction = MTLStoreActionStore;
         profRender(rp, "clouds", true);
-        id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
+        M4Render* e = [cb renderCommandEncoderWithDescriptor:rp];
         e.label = @"clouds";
         [e setRenderPipelineState:S.cloudsPso];
         [e setFragmentBytes:&fr length:sizeof fr atIndex:1];
@@ -1446,7 +1446,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
             tp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
             tp.colorAttachments[0].storeAction = MTLStoreActionStore;
             profRender(tp, "reflections", true);
-            id<MTLRenderCommandEncoder> te = [cb renderCommandEncoderWithDescriptor:tp];
+            M4Render* te = [cb renderCommandEncoderWithDescriptor:tp];
             te.label = @"reflections";
             [te setRenderPipelineState:S.reflTracePso];
             [te setFragmentBytes:&fr length:sizeof fr atIndex:1];
@@ -1478,7 +1478,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
             tp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
             tp.colorAttachments[0].storeAction = MTLStoreActionStore;
             profRender(tp, "sun shadow rays", true);
-            id<MTLRenderCommandEncoder> te = [cb renderCommandEncoderWithDescriptor:tp];
+            M4Render* te = [cb renderCommandEncoderWithDescriptor:tp];
             te.label = @"sun shadow rays";
             [te setRenderPipelineState:S.sunTracePso];
             [te setFragmentBytes:&fr length:sizeof fr atIndex:1];
@@ -1504,7 +1504,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
             tp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
             tp.colorAttachments[0].storeAction = MTLStoreActionStore;
             profRender(tp, "block light", true);
-            id<MTLRenderCommandEncoder> te = [cb renderCommandEncoderWithDescriptor:tp];
+            M4Render* te = [cb renderCommandEncoderWithDescriptor:tp];
             te.label = @"block light";
             [te setRenderPipelineState:S.blockTracePso];
             [te setFragmentBytes:&fr length:sizeof fr atIndex:1];
@@ -1557,7 +1557,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
                 bp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
                 bp.colorAttachments[0].storeAction = MTLStoreActionStore;
                 profRender(bp, "block light blur", true);
-                id<MTLRenderCommandEncoder> b = [cb renderCommandEncoderWithDescriptor:bp];
+                M4Render* b = [cb renderCommandEncoderWithDescriptor:bp];
                 b.label = @"block light blur";
                 [b setRenderPipelineState:S.blockBlurPso];
                 [b setFragmentBytes:&fr length:sizeof fr atIndex:1];
@@ -1575,7 +1575,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
             fr.flags.x = features;
         }
         profRender(rp, "lighting", true);
-        id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
+        M4Render* e = [cb renderCommandEncoderWithDescriptor:rp];
         e.label = @"lighting";
         [e setFragmentTexture:rtBlock ? S.t.blockBlur[1] : S.t.light atIndex:25];
         [e setFragmentTexture:(features & ADV_RT_SHADOW) ? S.t.sunRt : S.t.light atIndex:26];
@@ -1631,13 +1631,13 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
 
     // ---- translucent terrain (water, glass, ice) ----
     if (!w.terrain[3].empty() && !S.waveReady && S.waveKernel) {
-        id<MTLComputeCommandEncoder> c = [cb computeCommandEncoder];
+        M4Compute* c = [cb computeCommandEncoder];
         c.label = @"water waves";
         [c setComputePipelineState:S.waveKernel];
         [c setTexture:S.waveTex atIndex:0];
         [c dispatchThreads:MTLSizeMake(256, 256, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
         [c endEncoding];
-        id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
+        M4Compute* b = [cb blitCommandEncoder];
         [b generateMipmapsForTexture:S.waveTex];
         [b endEncoding];
         S.waveReady = true;
@@ -1646,7 +1646,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
         // refraction and screen-space reflections read the opaque scene from copies
         MTLBlitPassDescriptor* bp = [MTLBlitPassDescriptor blitPassDescriptor];
         profBlit(bp, "scene copy");
-        id<MTLBlitCommandEncoder> b = [cb blitCommandEncoderWithDescriptor:bp];
+        M4Compute* b = [cb blitCommandEncoderWithDescriptor:bp];
         b.label = @"scene copy";
         [b copyFromTexture:S.t.hdr toTexture:S.t.sceneColor];
         // the copy matches the world's depth format (depth + stencil when a mod enabled
@@ -1669,7 +1669,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
             rp.stencilAttachment.storeAction = MTLStoreActionStore;
         }
         profRender(rp, "translucent");
-        id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
+        M4Render* e = [cb renderCommandEncoderWithDescriptor:rp];
         e.label = @"translucent";
         bool rtWater = (features & ADV_RT_REFL) != 0;
         [e setRenderPipelineState:S.waterPso[rtWater ? 1 : 0]];
@@ -1734,7 +1734,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
         rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
         rp.colorAttachments[0].storeAction = MTLStoreActionStore;
         profRender(rp, "volumetric", true);
-        id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
+        M4Render* e = [cb renderCommandEncoderWithDescriptor:rp];
         e.label = @"volumetric";
         [e setRenderPipelineState:S.volPso];
         [e setFragmentBytes:&fr length:sizeof fr atIndex:1];
@@ -1772,7 +1772,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
         rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
         rp.colorAttachments[0].storeAction = MTLStoreActionStore;
         profRender(rp, "taa", true);
-        id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
+        M4Render* e = [cb renderCommandEncoderWithDescriptor:rp];
         e.label = @"taa";
         [e setRenderPipelineState:S.taaPso];
         [e setFragmentBytes:&fr length:sizeof fr atIndex:1];
@@ -1799,7 +1799,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
             mp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
             mp.colorAttachments[0].storeAction = MTLStoreActionStore;
             profRender(mp, "motion vectors", true);
-            id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:mp];
+            M4Render* e = [cb renderCommandEncoderWithDescriptor:mp];
             e.label = @"motion vectors";
             [e setRenderPipelineState:S.motionPso];
             [e setFragmentBytes:&fr length:sizeof fr atIndex:1];
@@ -1825,7 +1825,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
                 gp.colorAttachments[i].storeAction = MTLStoreActionStore;
             }
             profRender(gp, "denoiser guides", true);
-            id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:gp];
+            M4Render* e = [cb renderCommandEncoderWithDescriptor:gp];
             e.label = @"denoiser guides";
             [e setRenderPipelineState:S.guidesPso];
             [e setFragmentBytes:&fr length:sizeof fr atIndex:1];
@@ -1864,7 +1864,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
         }
         MTLComputePassDescriptor* cpd = [MTLComputePassDescriptor computePassDescriptor];
         profCompute(cpd, "exposure");
-        id<MTLComputeCommandEncoder> c = [cb computeCommandEncoderWithDescriptor:cpd];
+        M4Compute* c = [cb computeCommandEncoderWithDescriptor:cpd];
         c.label = @"exposure";
         [c setComputePipelineState:S.exposureKernel];
         [c setTexture:post atIndex:0];
@@ -1884,7 +1884,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
             rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
             rp.colorAttachments[0].storeAction = MTLStoreActionStore;
             profRender(rp, "bloom", true);
-            id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
+            M4Render* e = [cb renderCommandEncoderWithDescriptor:rp];
             e.label = @"bloom down";
             [e setRenderPipelineState:S.bloomDown];
             simd_float4 p = simd_make_float4(i == 0 ? 1.0f : 0.0f, 1.2f, 1.0f / src.width, 1.0f / src.height);
@@ -1902,7 +1902,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
             rp.colorAttachments[0].loadAction = MTLLoadActionLoad;
             rp.colorAttachments[0].storeAction = MTLStoreActionStore;
             profRender(rp, "bloom", true);
-            id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
+            M4Render* e = [cb renderCommandEncoderWithDescriptor:rp];
             e.label = @"bloom up";
             [e setRenderPipelineState:S.bloomUp];
             simd_float4 p = simd_make_float4(0.75f, 0, 1.0f / s.width, 1.0f / s.height); // x: weight of the coarser level
@@ -1921,7 +1921,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
         rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
         rp.colorAttachments[0].storeAction = MTLStoreActionStore;
         profRender(rp, "tonemap", true);
-        id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
+        M4Render* e = [cb renderCommandEncoderWithDescriptor:rp];
         e.label = @"tonemap";
         [e setRenderPipelineState:S.tonemapPso];
         [e setFragmentBytes:&fr length:sizeof fr atIndex:1];
@@ -1967,7 +1967,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
                 rp.stencilAttachment.storeAction = MTLStoreActionStore;
             }
             profRender(rp, "depth refill", true);
-            id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
+            M4Render* e = [cb renderCommandEncoderWithDescriptor:rp];
             e.label = @"depth refill";
             [e setRenderPipelineState:p];
             [e setDepthStencilState:S.depthAlwaysWrite];
@@ -1981,7 +1981,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
     // resolution), for MetalFX to generate the frame shown before this one (interp.mm) ----
     InterpCapture cap;
     if (S.motionPso && S.depthUpPso[0] && interpBeginCapture(OW, OH, color.pixelFormat, cap)) {
-        id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
+        M4Compute* b = [cb blitCommandEncoder];
         b.label = @"interp world";
         [b copyFromTexture:color toTexture:cap.world];
         [b endEncoding];
@@ -1989,7 +1989,7 @@ void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> c
         rp.depthAttachment.texture = cap.depth;
         rp.depthAttachment.loadAction = MTLLoadActionDontCare;
         rp.depthAttachment.storeAction = MTLStoreActionStore;
-        id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
+        M4Render* e = [cb renderCommandEncoderWithDescriptor:rp];
         e.label = @"interp depth";
         [e setRenderPipelineState:S.depthUpPso[0]];
         [e setDepthStencilState:S.depthAlwaysWrite];

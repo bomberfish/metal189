@@ -19,8 +19,8 @@ bool captureToPng(int which, const char* path) {
     int w = (int)tex.width, h = (int)tex.height;
     size_t pitch = (size_t)w * 4;
     id<MTLBuffer> buf = [e.device newBufferWithLength:pitch * h options:MTLResourceStorageModeShared];
-    id<MTLCommandBuffer> cb = [e.queue commandBuffer];
-    id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
+    M4Cmd* cb = [e.queue commandBuffer];
+    M4Compute* b = [cb blitCommandEncoder];
     [b copyFromTexture:tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1)
               toBuffer:buf destinationOffset:0 destinationBytesPerRow:pitch destinationBytesPerImage:pitch * h];
     [b endEncoding];

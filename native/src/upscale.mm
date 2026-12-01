@@ -6,11 +6,25 @@
 
 namespace m189 {
 
+// MetalFX under Metal 4: its inputs and outputs stay resident for the command buffer, and it
+// waits for the work recorded before it through a fence.
+template <typename FX> static void fxEncode(M4Cmd* cb, FX fx) {
+    for (NSString* key in @[@"colorTexture", @"depthTexture", @"motionTexture", @"outputTexture", @"exposureTexture",
+                            @"reactiveMaskTexture", @"diffuseAlbedoTexture", @"specularAlbedoTexture", @"normalTexture",
+                            @"roughnessTexture", @"specularHitDistanceTexture", @"denoiseStrengthMaskTexture",
+                            @"transparencyOverlayTexture"]) {
+        if ([(id)fx respondsToSelector:NSSelectorFromString(key)]) [cb resident:[(id)fx valueForKey:key]];
+    }
+    fx.fence = [cb fence];
+    [fx encodeToCommandBuffer:cb.mtl];
+}
+
+
 namespace {
 
-id<MTLFXSpatialScaler> g_spatial = nil;
-id<MTLFXTemporalScaler> g_temporal = nil;
-id g_denoised = nil;   // id<MTLFXTemporalDenoisedScaler> (macOS 26)
+id<MTL4FXSpatialScaler> g_spatial = nil;
+id<MTL4FXTemporalScaler> g_temporal = nil;
+id g_denoised = nil;   // id<MTL4FXTemporalDenoisedScaler> (macOS 26)
 int g_key[5] = {0, 0, 0, 0, 0};   // mode, input and output size the scaler was made for
 
 bool matches(const UpscaleFrame& f) {
@@ -33,7 +47,7 @@ bool make(const UpscaleFrame& f) {
         d.outputWidth = f.outW;
         d.outputHeight = f.outH;
         d.colorProcessingMode = MTLFXSpatialScalerColorProcessingModeHDR;
-        g_spatial = [d newSpatialScalerWithDevice:dev];
+        g_spatial = [d newSpatialScalerWithDevice:dev compiler:m4::compiler()];
         if (!g_spatial) log("metalfx: no spatial scaler for %dx%d -> %dx%d", f.inW, f.inH, f.outW, f.outH);
         else log("metalfx: spatial %dx%d -> %dx%d, colour usage %lx, output usage %lx", f.inW, f.inH, f.outW, f.outH,
                  (unsigned long)g_spatial.colorTextureUsage, (unsigned long)g_spatial.outputTextureUsage);
@@ -57,7 +71,7 @@ bool make(const UpscaleFrame& f) {
             d.outputWidth = f.outW;
             d.outputHeight = f.outH;
             d.autoExposureEnabled = YES;
-            g_denoised = [d newTemporalDenoisedScalerWithDevice:dev];
+            g_denoised = [d newTemporalDenoisedScalerWithDevice:dev compiler:m4::compiler()];
         }
         if (!g_denoised) log("metalfx: no denoised scaler for %dx%d -> %dx%d", f.inW, f.inH, f.outW, f.outH);
         else log("metalfx: denoised %dx%d -> %dx%d", f.inW, f.inH, f.outW, f.outH);
@@ -73,7 +87,7 @@ bool make(const UpscaleFrame& f) {
     d.outputWidth = f.outW;
     d.outputHeight = f.outH;
     d.autoExposureEnabled = YES;   // scene-linear HDR input
-    g_temporal = [d newTemporalScalerWithDevice:dev];
+    g_temporal = [d newTemporalScalerWithDevice:dev compiler:m4::compiler()];
     if (!g_temporal) log("metalfx: no temporal scaler for %dx%d -> %dx%d", f.inW, f.inH, f.outW, f.outH);
     else log("metalfx: temporal %dx%d -> %dx%d, colour %lx depth %lx motion %lx output %lx", f.inW, f.inH, f.outW, f.outH,
              (unsigned long)g_temporal.colorTextureUsage, (unsigned long)g_temporal.depthTextureUsage,
@@ -116,26 +130,26 @@ MTLTextureUsage upscaleOutputUsage() {
     if (g_spatial) u |= g_spatial.outputTextureUsage;
     if (g_temporal) u |= g_temporal.outputTextureUsage;
     if (@available(macOS 26.0, iOS 26.0, *)) {
-        if (g_denoised) u |= ((id<MTLFXTemporalDenoisedScaler>)g_denoised).outputTextureUsage;
+        if (g_denoised) u |= ((id<MTL4FXTemporalDenoisedScaler>)g_denoised).outputTextureUsage;
     }
     return u;
 }
 
-bool upscaleEncode(id<MTLCommandBuffer> cb, const UpscaleFrame& f) {
+bool upscaleEncode(M4Cmd* cb, const UpscaleFrame& f) {
     if (f.mode == UPSCALE_OFF || !f.color || !f.output || !make(f)) return false;
     if (g_spatial) {
         g_spatial.colorTexture = f.color;
         g_spatial.outputTexture = f.output;
         g_spatial.inputContentWidth = f.inW;
         g_spatial.inputContentHeight = f.inH;
-        [g_spatial encodeToCommandBuffer:cb];
+        fxEncode(cb, g_spatial);
         return true;
     }
     if (!f.depth || !f.motion) return false;
     if (g_denoised) {
         if (@available(macOS 26.0, iOS 26.0, *)) {
             if (!f.diffuse || !f.specular || !f.normal || !f.roughness) return false;
-            id<MTLFXTemporalDenoisedScaler> ds = (id<MTLFXTemporalDenoisedScaler>)g_denoised;
+            id<MTL4FXTemporalDenoisedScaler> ds = (id<MTL4FXTemporalDenoisedScaler>)g_denoised;
             ds.colorTexture = f.color;
             ds.depthTexture = f.depth;
             ds.motionTexture = f.motion;
@@ -153,7 +167,7 @@ bool upscaleEncode(id<MTLCommandBuffer> cb, const UpscaleFrame& f) {
             ds.worldToViewMatrix = f.worldToView;
             ds.viewToClipMatrix = f.viewToClip;
             ds.shouldResetHistory = f.reset;
-            [ds encodeToCommandBuffer:cb];
+            fxEncode(cb, ds);
             return true;
         }
         return false;
@@ -170,7 +184,7 @@ bool upscaleEncode(id<MTLCommandBuffer> cb, const UpscaleFrame& f) {
     g_temporal.motionVectorScaleY = 1.0f;
     g_temporal.depthReversed = NO;
     g_temporal.reset = f.reset;
-    [g_temporal encodeToCommandBuffer:cb];
+    fxEncode(cb, g_temporal);
     return true;
 }
 

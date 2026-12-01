@@ -75,6 +75,6 @@ struct AdvLitContext {
 const AdvLitContext& advancedLitContext();
 
 // Renders the collected world into `color`/`depth` (GL row order).
-void advancedRender(id<MTLCommandBuffer> cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTexture> depth);
+void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTexture> depth);
 
 } // namespace m189

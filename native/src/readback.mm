@@ -13,8 +13,8 @@ static void readTexture(id<MTLTexture> tex, int level, int x, int y, int w, int 
     Engine& e = engine();
     size_t pitch = (size_t)w * 4;
     id<MTLBuffer> buf = [e.device newBufferWithLength:pitch * h options:MTLResourceStorageModeShared];
-    id<MTLCommandBuffer> cb = [e.queue commandBuffer];
-    id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
+    M4Cmd* cb = [e.queue commandBuffer];
+    M4Compute* b = [cb blitCommandEncoder];
     [b copyFromTexture:tex sourceSlice:0 sourceLevel:level sourceOrigin:MTLOriginMake(x, y, 0) sourceSize:MTLSizeMake(w, h, 1)
               toBuffer:buf destinationOffset:0 destinationBytesPerRow:pitch destinationBytesPerImage:pitch * h];
     [b endEncoding];

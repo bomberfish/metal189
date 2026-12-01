@@ -51,6 +51,28 @@ tinting are exact), but the output is converted into the engine's own vertex
 format (with normals and material ids) and uploaded into GPU-resident section
 buffers. Drawing, culling, sorting and shadow rendering are done by the engine.
 
+## Metal 4 (native/src/m4.h)
+
+The engine encodes with Metal 4 (macOS 26): MTL4 command queues and command buffers
+(recorded with pooled command allocators), MTL4 render and compute encoders (blits and
+acceleration structure builds are compute-encoder work), argument tables, and pipelines built
+by an MTL4Compiler (function constants through specialized function descriptors). The passes
+are still written with per-stage binding calls; `M4Cmd`, `M4Render` and `M4Compute` turn
+those into Metal 4:
+
+* bindings go into argument tables (one per stage, snapshotted at each draw): buffer
+  addresses, texture and sampler resource ids; small data (`set*Bytes`) comes from a per-
+  command-buffer upload ring;
+* resources are untracked: every encoder starts with a barrier against earlier work on the
+  queue, and work within a compute encoder is separated by encoder barriers, so passes keep
+  their recording order;
+* everything a command buffer binds, draws into, copies or is told to use goes into its own
+  residency set (which also keeps it alive until the GPU is done); MetalFX waits for earlier
+  work through a fence.
+
+The Fabric port (fabric/, native/modern/) implements Minecraft 26.3's renderpearl backend
+with Metal 4 directly and hosts the same engine for its deferred and ray-traced passes.
+
 ## Conventions
 
 * Offscreen render targets store rows in GL order (row 0 = bottom), so texture
@@ -112,8 +134,8 @@ PbrAtlas.java with the block atlas' layout.
 * The TLAS lives in ray-tracing space (world coordinates relative to an origin
   that follows the camera in 128-block steps) and is rebuilt only when sections
   change or the origin moves, into a ring slot no in-flight frame can be reading.
-* Allocations are kept resident through an MTLResidencySet (macOS 15+), with
-  `useResources` as the fallback.
+* BLASes and the vertex buffers they reference are kept resident through the ray tracing
+  residency set, attached to each command buffer that may trace.
 * Shaders use inline `intersection_query` (no intersection function tables): shadow
   rays accept any hit; reflection rays take the closest alpha-tested hit and shade
   it from the section's vertex data (texture, vertex colour, lightmap, sun with a

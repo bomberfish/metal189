@@ -30,7 +30,7 @@ void interpCaptured(const simd_float4x4& proj, const simd_float4x4& view, bool c
 // Encodes the generated frame between the previous final frame and `finalFrame` (this frame's
 // screen image) into `out` (same size and format); false when there is none this frame (no
 // world capture, a cut, sizes changed). Keeps `finalFrame` as the next frame's previous.
-bool interpEncode(id<MTLCommandBuffer> cb, id<MTLTexture> finalFrame, id<MTLTexture> out);
+bool interpEncode(M4Cmd* cb, id<MTLTexture> finalFrame, id<MTLTexture> out);
 MTLTextureUsage interpOutputUsage();
 double interpFrameInterval();   // seconds between rendered frames (smoothed)
 void interpRelease();
