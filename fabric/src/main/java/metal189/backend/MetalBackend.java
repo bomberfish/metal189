@@ -43,6 +43,8 @@ public class MetalBackend implements GpuBackend {
 
     @Override
     public long createWindow(@Nullable String title, int width, int height, long flags) {
+        // test runs open their window in the background, without taking focus from what the user is doing
+        if (metal189.test.TestDriver.active()) org.lwjgl.sdl.SDLHints.SDL_SetHint("SDL_WINDOW_ACTIVATE_WHEN_SHOWN", "0");
         return SDLVideo.SDL_CreateWindow(title, width, height, SDLVideo.SDL_WINDOW_METAL | flags);
     }
 
