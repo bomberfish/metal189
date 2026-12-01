@@ -20,7 +20,7 @@ public final class Options {
     public static final int NEEDS_SHADERS = 1, NEEDS_RT = 2;
 
     /** Settings pages after the main page, in menu order. */
-    public static final String[] PAGES = {"detail", "lighting", "materials", "water", "sky", "post", "rt", "metalfx", "input"};
+    public static final String[] PAGES = {"style", "detail", "lighting", "materials", "water", "sky", "post", "rt", "metalfx", "input"};
 
     public static final class Opt {
         public final String key, page;
@@ -189,6 +189,46 @@ public final class Options {
         return -1;
     }
 
+    /**
+     * Styles: looks made of the Style page's options and a few haze, bloom, light colour and
+     * grading values. Realistic is the default; Stylized has a painted sky, vibrant colours and
+     * pixel-locked lighting; Vivid a square sun, blocky clouds, thick haze and soft colours.
+     */
+    private static final String[] STYLE_KEYS = {"skyStyle", "sunMoonStyle", "cloudStyle", "pixelLighting", "colorGrade", "waterStyle",
+            "hazeDensity", "bloomStrength", "blockLightWarmth", "cloudCoverage", "saturation", "contrast"};
+    private static final int[][] STYLE_VALUES = {
+        {0, 0, 0, 0, 0, 0, 100, 100, 100, 100, 100, 100},
+        {1, 0, 0, 1, 1, 1, 60, 80, 120, 110, 105, 105},
+        {0, 1, 1, 0, 2, 1, 180, 160, 100, 100, 110, 100},
+    };
+
+    public static void applyStyle(int style) {
+        for (int i = 0; i < STYLE_KEYS.length; i++) get(STYLE_KEYS[i]).set(STYLE_VALUES[style][i]);
+        Config.style = style;
+    }
+
+    /** The style the current settings match, or -1 (custom). */
+    public static int styleLevel() {
+        for (int l = 0; l < STYLE_VALUES.length; l++) {
+            boolean match = true;
+            for (int i = 0; i < STYLE_KEYS.length && match; i++) match = get(STYLE_KEYS[i]).get() == STYLE_VALUES[l][i];
+            if (match) return l;
+        }
+        return -1;
+    }
+
+    /** Preset options (Style, Ray-Traced Lighting) set others and show the level those add up to. */
+    public static boolean isPreset(String key) { return "style".equals(key) || "rtLighting".equals(key); }
+
+    /** The level a preset option's settings add up to, or -1 (custom). */
+    public static int presetLevel(String key) { return "style".equals(key) ? styleLevel() : rtLightingLevel(); }
+
+    /** Applies a preset option's current value to the options it sets. */
+    public static void applyPreset(Opt o) {
+        if ("style".equals(o.key)) applyStyle(o.get());
+        else if ("rtLighting".equals(o.key)) applyRtLighting(o.get());
+    }
+
     public static List<Opt> all() { return Collections.unmodifiableList(ALL); }
 
     public static List<Opt> page(String page) {
@@ -223,6 +263,12 @@ public final class Options {
     static {
         final int S = NEEDS_SHADERS, RT = NEEDS_SHADERS | NEEDS_RT;
         toggle("main", "shaders", 0);
+        named("main", "style", S, 3);
+        named("style", "skyStyle", S, 2);
+        named("style", "sunMoonStyle", S, 2);
+        named("style", "cloudStyle", S, 2);
+        named("style", "colorGrade", S, 3);
+        toggle("style", "pixelLighting", S);
         toggle("input", "ctrlClickRightClick", 0);
         numbers("detail", "maxRenderDistance", 0, " chunks", 32, 48, 64);
         toggle("detail", "smartLeaves", 0);
@@ -267,7 +313,7 @@ public final class Options {
         slider("materials", "pomDistance", S, 8, 64, 4, " blocks");
 
         toggle("water", "water", S);
-        named("water", "waterStyle", S, 3);
+        named("water", "waterStyle", S, 4);
         slider("water", "waterWaveStrength", S, 0, 250, 5, "%");
         slider("water", "waterWaveSize", S, 25, 300, 5, "%");
         slider("water", "waterWaveSpeed", S, 0, 300, 5, "%");

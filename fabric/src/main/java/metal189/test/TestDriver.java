@@ -40,7 +40,7 @@ public final class TestDriver {
     private static int pc;
     private static long waitUntil;
     private static int waitFrames;
-    private static boolean worldPending, waitingWorld;
+    private static boolean worldPending, waitingWorld, flying;
     private static String worldName, worldSeed, worldType;
     private static long fpsStart;
     private static int fpsFrames;
@@ -74,6 +74,10 @@ public final class TestDriver {
             fpsStart = 0;
         }
         if (worldPending && !driveWorldCreation(mc)) return;
+        if (flying && mc.player != null && mc.player.getAbilities().mayfly && !mc.player.getAbilities().flying) {
+            mc.player.getAbilities().flying = true;
+            mc.player.onUpdateAbilities();
+        }
         if (waitingWorld) {
             if (mc.level == null || mc.player == null || mc.gui.screen() != null) return;
             waitingWorld = false;
@@ -125,17 +129,18 @@ public final class TestDriver {
                 }
                 return true;
             }
-            case "fly" -> {
-                if (mc.player != null) {
-                    mc.player.getAbilities().flying = true;
-                    mc.player.onUpdateAbilities();
-                }
+            case "fly" -> {   // from now on the player keeps flying (the server's first abilities update would end it)
+                flying = true;
                 return true;
             }
             case "capture" -> {
                 capture(mc, a[1]);
                 waitFrames = 2;
                 return false;
+            }
+            case "hud" -> {   // hud on|off: the GUI (F1)
+                if (mc.gui.hud.isHidden() != a[1].equals("off")) mc.gui.hud.toggle();
+                return true;
             }
             case "screen" -> {   // screen PAGE (the settings page, "main" included) or screen close
                 if (a[1].equals("close")) mc.gui.setScreen(null);
@@ -147,6 +152,7 @@ public final class TestDriver {
                 if (o == null) Mtl.LOG.warn("metal189 test: no setting {}", a[1]);
                 else {
                     o.parse(a[2]);
+                    if (metal189.config.Options.isPreset(o.key)) metal189.config.Options.applyPreset(o);
                     metal189.world.Pipeline.apply();
                 }
                 return true;

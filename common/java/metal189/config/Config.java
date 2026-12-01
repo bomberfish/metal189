@@ -69,6 +69,13 @@ public final class Config {
     public static boolean rtSkyLight = false;
     /** The ray-traced lighting level the menu last set (0 off, 1 partial, 2 full); the settings it sets decide. */
     public static int rtLighting = 0;
+    // look (Style page); style is the preset they add up to (Options.applyStyle)
+    public static int style = 0;                  // 0 realistic, 1 stylized, 2 vivid
+    public static int skyStyle = 0;               // 0 physical, 1 painted
+    public static int sunMoonStyle = 0;           // 0 round, 1 square
+    public static int cloudStyle = 0;             // 0 volumetric, 1 blocky
+    public static boolean pixelLighting = false;  // shadows and light in whole texture pixels
+    public static int colorGrade = 0;             // 0 filmic, 1 vibrant, 2 soft
     /** Entities (and the first-person player) in ray-traced reflections, AO and GI. */
     public static boolean rtEntities = true;
     /** Shaders mode: the first-person player casts a shadow (and appears in ray tracing). */
@@ -93,7 +100,7 @@ public final class Config {
     public static int foliageTranslucency = 100;      // percent: sunlight shining through leaves and plants
 
     // water (shaders mode)
-    public static int waterStyle = 0;             // 0 smooth waves, 1 pixel waves, 2 vanilla texture
+    public static int waterStyle = 0;             // 0 smooth waves, 1 pixel waves, 2 vanilla texture, 3 flat
     public static int waterWaveStrength = 100;    // percent
     public static int waterWaveSize = 100;
     public static int waterWaveSpeed = 100;

@@ -13,8 +13,10 @@ for kv in "$@"; do PROPS="$PROPS,$kv"; done
 cd $ROOT/fabric
 # test clients are muted, skip first-start screens and never pause when in the background
 mkdir -p run
-[ -f run/options.txt ] || printf 'onboardAccessibility:false\njoinedFirstServer:true\ntutorialStep:none\nnarrator:0\nsoundCategory_master:0.0\npauseOnLostFocus:false\n' > run/options.txt
-sed -i '' 's/^soundCategory_master:.*/soundCategory_master:0.0/' run/options.txt
+touch run/options.txt
+for kv in onboardAccessibility:false joinedFirstServer:true tutorialStep:none narrator:0 soundCategory_master:0.0 pauseOnLostFocus:false; do
+  if grep -q "^${kv%%:*}:" run/options.txt; then sed -i '' "s/^${kv%%:*}:.*/$kv/" run/options.txt; else echo $kv >> run/options.txt; fi
+done
 JAVA_HOME=${JAVA_HOME:-/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home} \
   ./gradlew runClient --console=plain -Pm189="$PROPS" > $OUT/client.log 2>&1 || true
 grep -E "metal189 test: (fps|captured)|Exception|ERROR|rejected|Caused by" $OUT/client.log | head -40

@@ -2,6 +2,7 @@
 // water and post-processing.
 #include "common.h"
 #include "adv.h"
+#include "style.h"
 #include <metal_raytracing>
 using namespace metal::raytracing;
 
@@ -56,6 +57,22 @@ static inline float2 hash22(float2 p) {
 // Material ids (see Materials.java): 0 default, 1 leaves/vines, 2 water, 3 emissive, 4 metal, 5 glass, 6 lava,
 // 7 entity, 8 plant, 9 double plant (lower half), 10 double plant (upper half)
 static inline bool isFoliage(uint m) { return m == 1 || m >= 8; }
+
+// Pixel-locked lighting (Style page): absolute world position `a` on a surface with normal n,
+// moved along the surface to the centre of its 1/16-block texel, so lighting changes in whole
+// texture pixels.
+static inline float3 texelCentre(float3 a, float3 n) {
+    float3 s = (floor((a - n * 1e-3) * 16.0) + 0.5) / 16.0;
+    float3 an = abs(n);
+    float3 keep = an.x >= an.y && an.x >= an.z ? float3(1, 0, 0) : an.y >= an.z ? float3(0, 1, 0) : float3(0, 0, 1);
+    return mix(s, a, keep);
+}
+
+// The same for a camera-relative position, when the setting is on.
+static inline float3 texelSnap(constant AdvFrame& fr, float3 world, float3 nWorld) {
+    if (STYLE_TUNE.w < 0.5) return world;
+    return texelCentre(world + fr.camera.xyz, nWorld) - fr.camera.xyz;
+}
 struct GBufferOut {
     float4 albedo [[color(0)]];   // rgb: albedo (gamma), a: baked AO
     float4 normal [[color(1)]];   // xyz: eye-space normal, w: emission
@@ -210,9 +227,31 @@ fragment GBufferOut gbuf_terrain_fragment(GTerrainOut in [[stage_in]], bool fron
     float4 t = atlas.sample(s, uv, gradient2d(dx, dy));
     if (ac_alphaTest && t.a * in.color.a < 0.1) discard_fragment();
     GBufferOut o;
-    float3 c = t.rgb * in.color.rgb / in.shade;
+    // pixel-locked lighting: the interpolated lightmap and baked AO taken at the centre of this
+    // texel (the screen offset to it solved from the position's derivatives)
+    float2 lm = in.lm;
+    float3 vcol = in.color.rgb;
+    {
+        float3 wp = (fr.invView * float4(in.eyePos, 1.0)).xyz + fr.camera.xyz;
+        float3 wx = dfdx(wp), wy = dfdy(wp);
+        float2 lmx = dfdx(in.lm), lmy = dfdy(in.lm);
+        float3 cx = dfdx(in.color.rgb), cy = dfdy(in.color.rgb);
+        if (STYLE_TUNE.w > 0.5) {
+            float3 nW = normalize((fr.invView * float4(in.normalView, 0.0)).xyz);
+            float3 dw = texelCentre(wp, nW) - wp;
+            float a11 = dot(wx, wx), a12 = dot(wx, wy), a22 = dot(wy, wy);
+            float b1 = dot(wx, dw), b2 = dot(wy, dw);
+            float det = a11 * a22 - a12 * a12;
+            if (abs(det) > 1e-14) {
+                float u = clamp((b1 * a22 - b2 * a12) / det, -48.0, 48.0), v = clamp((a11 * b2 - a12 * b1) / det, -48.0, 48.0);
+                lm = saturate(lm + lmx * u + lmy * v);
+                vcol = max(vcol + cx * u + cy * v, 0.0);
+            }
+        }
+    }
+    float3 c = t.rgb * vcol / in.shade;
     // vanilla AO is baked into the vertex colour; keep its luminance as an AO term
-    float ao = saturate(dot(in.color.rgb / in.shade, float3(0.333)) / max(dot(c / max(t.rgb, 1e-3), float3(0.333)), 1e-3));
+    float ao = saturate(dot(vcol / in.shade, float3(0.333)) / max(dot(c / max(t.rgb, 1e-3), float3(0.333)), 1e-3));
     o.albedo = float4(saturate(c), ao);
     float3 n = front ? in.normalView : -in.normalView;
     float emission = in.emission * smoothstep(0.35, 0.9, dot(t.rgb, float3(0.299, 0.587, 0.114)));
@@ -257,7 +296,7 @@ fragment GBufferOut gbuf_terrain_fragment(GTerrainOut in [[stage_in]], bool fron
         }
     }
     o.normal = float4(n, emission);
-    o.light = float4(in.lm.x, in.lm.y, float(in.material) / 255.0, rough);
+    o.light = float4(lm.x, lm.y, float(in.material) / 255.0, rough);
     o.linZ = in.eyeZ;
     return o;
 }
@@ -575,6 +614,8 @@ fragment float4 skylut_fragment(FullscreenOut in [[stage_in]], constant AdvFrame
     // rain: overcast, greyer and darker sky
     float rain = fr.params.y;
     float lum = dot(c, float3(0.2126, 0.7152, 0.0722));
+    // painted sky (Style page): the model's brightness in a hand-picked colour
+    if (STYLE_TUNE.x > 0.5) c = mix(c, paintedSkyHue(d, fr.sunDirWorld.xyz) * lum * 1.1, 0.75);
     c = mix(c, float3(lum) * 0.55, rain * 0.85);
     return float4(c, 1.0);
 }
@@ -789,9 +830,132 @@ fragment float4 clouds_fragment(FullscreenOut in [[stage_in]], constant AdvFrame
     return result;
 }
 
+// ---------------------------------------------------------------------------
+// blocky clouds (Clouds: Blocky): a 4-block slab of 16x16-block cells, traced per pixel through
+// the cell grid so the edges stay crisp at any distance, and lit per face like terrain. The
+// pattern repeats every 1024 blocks (64 cells), matching the camera's horizontal wrap.
+
+constant float kBlockCloudBottom = 192.0, kBlockCloudTop = 196.0, kBlockCell = 16.0;
+
+static float blockCloudLattice(int2 c, int period, float seed) {
+    c = ((c % period) + period) % period;
+    return hash12(float2(c) * 1.37 + seed);
+}
+
+static float blockCloudNoise(int2 cell, int scale, float seed) {
+    int period = 64 / scale;
+    float2 p = float2(cell) / float(scale);
+    int2 i = int2(floor(p));
+    float2 f = p - float2(i);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = blockCloudLattice(i, period, seed), b = blockCloudLattice(i + int2(1, 0), period, seed);
+    float c = blockCloudLattice(i + int2(0, 1), period, seed), e = blockCloudLattice(i + int2(1, 1), period, seed);
+    return mix(mix(a, b, f.x), mix(c, e, f.x), f.y);
+}
+
+// Whether the cell (16-block units, wind applied) holds cloud: clusters from two octaves of
+// value noise, ragged by a little per-cell noise. Rain brings more.
+static bool blockCloudAt(constant AdvFrame& fr, int2 cell) {
+    float coverage = saturate(mix(0.42, 0.85, fr.params.y) * fr.tune[10].x);
+    float n = blockCloudNoise(cell, 8, 3.7) * 0.62 + blockCloudNoise(cell, 4, 11.3) * 0.26 + blockCloudLattice(cell, 64, 29.1) * 0.12;
+    return n > 0.86 - coverage * 0.6;
+}
+
+// Wind: the clouds drift along +x, as Minecraft's do.
+static inline float blockCloudWind(constant AdvFrame& fr) { return fmod(fr.params.x * 0.6 * fr.tune[10].y, 1024.0); }
+
+struct BlockCloudHit {
+    bool hit;
+    float t;
+    float3 n;   // the face entered (zero when starting inside)
+};
+
+static BlockCloudHit blockCloudTrace(constant AdvFrame& fr, float3 o, float3 d, float tMax) {
+    BlockCloudHit r;
+    r.hit = false;
+    r.t = 0.0;
+    r.n = float3(0.0);
+    float t0, t1;
+    float3 n;
+    if (o.y < kBlockCloudBottom) {
+        if (d.y <= 1e-4) return r;
+        t0 = (kBlockCloudBottom - o.y) / d.y;
+        t1 = (kBlockCloudTop - o.y) / d.y;
+        n = float3(0, -1, 0);
+    } else if (o.y > kBlockCloudTop) {
+        if (d.y >= -1e-4) return r;
+        t0 = (kBlockCloudTop - o.y) / d.y;
+        t1 = (kBlockCloudBottom - o.y) / d.y;
+        n = float3(0, 1, 0);
+    } else {
+        t0 = 0.0;
+        t1 = abs(d.y) > 1e-4 ? ((d.y > 0.0 ? kBlockCloudTop : kBlockCloudBottom) - o.y) / d.y : tMax;
+        n = float3(0.0);
+    }
+    if (t0 > tMax) return r;
+    t1 = min(t1, tMax);
+    float2 g = (o.xz + d.xz * t0) / kBlockCell;
+    int2 cell = int2(floor(g));
+    int2 stp = int2(d.x >= 0.0 ? 1 : -1, d.z >= 0.0 ? 1 : -1);
+    float2 inv = kBlockCell / max(abs(d.xz), 1e-6);   // t per cell
+    float2 tNext = t0 + float2(d.x >= 0.0 ? float(cell.x) + 1.0 - g.x : g.x - float(cell.x),
+                               d.z >= 0.0 ? float(cell.y) + 1.0 - g.y : g.y - float(cell.y)) * inv;
+    float t = t0;
+    for (int i = 0; i < 96; i++) {
+        if (blockCloudAt(fr, cell)) {
+            r.hit = true;
+            r.t = t;
+            r.n = n;
+            return r;
+        }
+        if (tNext.x < tNext.y) {
+            t = tNext.x;
+            tNext.x += inv.x;
+            cell.x += stp.x;
+            n = float3(-float(stp.x), 0, 0);
+        } else {
+            t = tNext.y;
+            tNext.y += inv.y;
+            cell.y += stp.y;
+            n = float3(0, 0, -float(stp.y));
+        }
+        if (t > t1) break;
+    }
+    return r;
+}
+
+// Blocky clouds seen in direction d: rgb light, a transmittance (as the cloud map holds them).
+static float4 blockClouds(constant AdvFrame& fr, texture2d<float> skyLut, sampler s, float3 d) {
+    float3 o = fr.camera.xyz;
+    o.x += blockCloudWind(fr);
+    BlockCloudHit h = blockCloudTrace(fr, o, d, 6000.0);
+    if (!h.hit) return float4(0, 0, 0, 1);
+    bool sunUp = fr.sunDirWorld.w > 0.0;
+    float3 L = sunUp ? fr.sunDirWorld.xyz : -fr.sunDirWorld.xyz;
+    float3 lightCol = sunUp ? fr.sunColor.rgb : fr.moonColor.rgb * 1.5;
+    float3 amb = skyLut.sample(s, float2(0.5, 1.0), level(5)).rgb;
+    float3 n = dot(h.n, h.n) > 0.5 ? h.n : -d;
+    // a white diffuse surface: sun on the faces turned to it, sky light brightest on top, and
+    // a glow through the edges when looking towards the light
+    float face = n.y > 0.5 ? 1.0 : n.y < -0.5 ? 0.75 : 0.88;
+    float3 col = float3(0.95, 0.96, 0.98) * (lightCol * (saturate(dot(n, L)) * 0.7 + 0.3) + amb * face * 1.8);
+    col += lightCol * hg(dot(d, L), 0.6) * 2.5;   // bright edges towards the sun or moon
+    col = max(col, skyBase(fr, skyLut, s, d) * 1.2);   // never darker than the sky behind (moonlit nights)
+    float a = 0.92 * exp(-h.t / 4000.0);   // far clouds fade into the sky
+    return float4(col * a, 1.0 - a);
+}
+
 // Transmittance of the cloud layer towards the light at an absolute world position.
 static float cloudShadow(constant AdvFrame& fr, texture3d<float> noise, sampler rep, float3 worldAbs, float3 L) {
     if (L.y < 0.05) return 1.0;
+    if (STYLE_TUNE.z > 0.5) {
+        // blocky clouds: crisp, cell-shaped shadows (a little light still gets through)
+        float t = ((kBlockCloudBottom + kBlockCloudTop) * 0.5 - worldAbs.y) / L.y;
+        if (t < 0.0) return 1.0;
+        float3 p = worldAbs + L * t;
+        p.x += blockCloudWind(fr);
+        return blockCloudAt(fr, int2(floor(p.xz / kBlockCell))) ? 0.2 : 1.0;
+    }
     float t = ((kCloudBottom + kCloudTop) * 0.5 - worldAbs.y) / L.y;
     if (t < 0.0) return 1.0;
     float d = cloudDensity(noise, rep, worldAbs + L * t, fr, false);
@@ -805,11 +969,44 @@ static float3 skyRadiance(constant AdvFrame& fr, texture2d<float> skyLut, sample
     float3 d = dirWorld;
     float3 base = skyBase(fr, skyLut, s, d);
     float mu = dot(d, fr.sunDirWorld.xyz);
-    float disc = sunDisc ? smoothstep(0.99955, 0.9998, mu) * fr.sunDirWorld.w : 0.0;
-    float3 c = base + fr.sunColor.rgb * disc * 60.0;
+    float3 c = base;
+    if (STYLE_TUNE.y > 0.5) {
+        // square sun and moon (Style page), turning with the sky like Minecraft's: one edge
+        // along the axis the sky rotates around (z). The sun gets a wide soft halo.
+        float3 sx = normalize(cross(fr.sunDirWorld.xyz, float3(0, 0, 1)));
+        if (sunDisc && mu > 0.0) {
+            const float half_ = 0.048;
+            float2 q = float2(dot(d, sx), d.z) / (mu * half_);
+            float edge = max(abs(q.x), abs(q.y));
+            float sq = smoothstep(1.0, 0.94, edge);
+            // the atmosphere's glare right around the sun is tamed so the square's edge stays
+            // readable; a soft halo stands in for it
+            float ang = acos(saturate(mu));
+            c *= mix(1.0, 0.45, exp(-ang / 0.2) * fr.sunDirWorld.w);
+            float halo = exp(-ang / 0.12) * 0.12;
+            c += fr.sunColor.rgb * (sq * 40.0 + halo) * fr.sunDirWorld.w;
+        }
+        if (-mu > 0.0 && fr.sunDirWorld.w < 1.0) {
+            const float half_ = 0.04;
+            float2 q = float2(dot(d, -sx), d.z) / (-mu * half_);
+            if (max(abs(q.x), abs(q.y)) < 1.0) {
+                // 8x8 texels: the phase lights whole columns, the maria are texel noise
+                float2 tq = (floor((q * 0.5 + 0.5) * 8.0) + 0.5) / 8.0 * 2.0 - 1.0;
+                float cosA = 2.0 * fr.moon.x - 1.0;
+                float xt = -cosA * sqrt(saturate(1.0 - tq.y * tq.y));
+                float lit = step(xt, fr.moon.y * tq.x);
+                float maria = 0.8 + 0.2 * hash12(floor((q * 0.5 + 0.5) * 8.0) + 10.0);
+                c += float3(0.8, 0.86, 1.0) * (lit * 3.0 * maria + 0.05) * (1.0 - fr.sunDirWorld.w);
+            }
+            c += float3(0.8, 0.86, 1.0) * exp(-acos(saturate(-mu)) / 0.05) * 0.04 * (1.0 - fr.sunDirWorld.w);
+        }
+    } else {
+        float disc = sunDisc ? smoothstep(0.99955, 0.9998, mu) * fr.sunDirWorld.w : 0.0;
+        c += fr.sunColor.rgb * disc * 60.0;
+    }
     // moon (always opposite the sun in Minecraft) with vanilla's phases: a lit sphere whose
     // terminator is an ellipse, plus faint earthshine on the dark part
-    float moonMask = smoothstep(0.99935, 0.9996, -mu) * (1.0 - fr.sunDirWorld.w);
+    float moonMask = STYLE_TUNE.y > 0.5 ? 0.0 : smoothstep(0.99935, 0.9996, -mu) * (1.0 - fr.sunDirWorld.w);
     if (moonMask > 0.0) {
         float3 m = -fr.sunDirWorld.xyz;
         float3 ax = normalize(cross(m, float3(0, 0, 1)));
@@ -823,7 +1020,10 @@ static float3 skyRadiance(constant AdvFrame& fr, texture2d<float> skyLut, sample
         c += float3(0.8, 0.85, 1.0) * moonMask * (lit * 1.5 * maria + 0.03);
     }
     c += starField(d, fr.camera.w * (1.0 - fr.params.y) * fr.tune[10].w);
-    if ((fr.flags.x & ADV_CLOUDS) && d.y > 0.0) {
+    if ((fr.flags.x & ADV_CLOUDS) && STYLE_TUNE.z > 0.5) {
+        float4 cl = blockClouds(fr, skyLut, s, d);
+        c = c * cl.a + cl.rgb;
+    } else if ((fr.flags.x & ADV_CLOUDS) && d.y > 0.0) {
         float4 cl = cloudMap.sample(s, cloudMapUv(d));
         c = c * cl.a + cl.rgb;
     }
@@ -2482,7 +2682,7 @@ fragment float4 sun_trace_fragment(FullscreenOut in [[stage_in]], constant AdvFr
     if ((dot(n, lightDir) > 0.0 || isFoliage(material)) && fr.flags.y == 0) {
         float3 Lw = fr.sunDirView.w > 0.0 ? fr.sunDirWorld.xyz : -fr.sunDirWorld.xyz;
         float3 nOff = dot(nWorld, Lw) >= 0.0 ? nWorld : -nWorld;
-        float3 o = world + fr.rtCam.xyz + nOff * (0.004 + length(eye) * 0.0002);
+        float3 o = texelSnap(fr, world, nWorld) + fr.rtCam.xyz + nOff * (0.004 + length(eye) * 0.0002);
         float3 Ls = Lw;
         if (RT_SOFT > 0.0 && (fr.flags.x & ADV_TAA)) {
             float2 xi = hash22(in.position.xy * 1.31 + float(fr.flags.z % 512u) * float2(3.17, 7.53));
@@ -2609,6 +2809,7 @@ fragment float4 light_fragment(FullscreenOut in [[stage_in]],
     float diffuse = saturate((ndl + wrap) / (1.0 + wrap));
     float rtShadow = 1.0;
     float sunVis = 0.0;   // the sun's visibility here (for the light scattered in water above)
+    float3 worldLit = texelSnap(fr, world, nWorld);   // where shadows are looked up (pixel-locked lighting)
     if ((diffuse > 0.0 || (foliage && fr.tune[5].x > 0.0)) && fr.flags.y == 0) {
         float shadow = 1.0;
         // shadow lookups offset towards the light (a backlit leaf must not shadow itself)
@@ -2619,14 +2820,14 @@ fragment float4 light_fragment(FullscreenOut in [[stage_in]],
             // geometry (entities)
             rtShadow = sunRt.read(px).r;
             shadow = rtShadow;
-            if (fr.flags.x & ADV_SHADOWS) shadow *= sampleShadow(fr, shadowMap, cmp, world, nShadow, abs(ndl));
-        } else if (fr.flags.x & ADV_SHADOWS) shadow = sampleShadow(fr, shadowMap, cmp, world, nShadow, abs(ndl));
+            if (fr.flags.x & ADV_SHADOWS) shadow *= sampleShadow(fr, shadowMap, cmp, worldLit, nShadow, abs(ndl));
+        } else if (fr.flags.x & ADV_SHADOWS) shadow = sampleShadow(fr, shadowMap, cmp, worldLit, nShadow, abs(ndl));
         // no direct light deep inside caves; under water the light path above decides instead
         float skyGate = waterPath > 0.0 ? 1.0 : rtSky ? smoothstep(0.0, 0.15, giS.a) : smoothstep(0.35, 0.9, skyLight);
         sunVis = shadow;
         if (fr.flags.x & ADV_CLOUDS) {
             float3 Lw = fr.sunDirView.w > 0.0 ? fr.sunDirWorld.xyz : -fr.sunDirWorld.xyz;
-            shadow *= cloudShadow(fr, cloudNoise, rep, world + fr.camera.xyz, Lw);
+            shadow *= cloudShadow(fr, cloudNoise, rep, worldLit + fr.camera.xyz, Lw);
         }
         // Cook-Torrance: GGX distribution, Smith-Schlick visibility, Schlick Fresnel
         float nl = saturate(ndl), nv = saturate(dot(n, v)) + 1e-4;
@@ -3083,7 +3284,7 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], bool front [[front_faci
     float cosV = abs(dot(dirWorld, nWorld));
     float atten = mix(0.35, 1.0, saturate(cosV * 2.5));    // calmer at grazing angles: no horizon sparkle
     if (wflags & WF_CALM_INDOORS) atten *= mix(0.25, 1.0, smoothstep(0.55, 0.9, in.lm.y));
-    if (style == 2 || !top) atten = 0.0;                   // vanilla texture style: a flat surface
+    if (style >= 2 || !top) atten = 0.0;                   // vanilla texture and flat styles: a flat surface
     float2 slope = wv.slope * atten;
     if ((wflags & WF_RAIN_RIPPLES) && top && fr.params.y > 0.01 && fr.fog.w < 0.5)
         slope += rainRipples(xzRaw, time) * fr.params.y * smoothstep(0.8, 0.97, in.lm.y) *
@@ -3275,7 +3476,9 @@ fragment float4 volumetric_fragment(FullscreenOut in [[stage_in]], constant AdvF
     float3 lightCol = sunUp ? fr.sunColor.rgb : fr.moonColor.rgb;
     float3 dirWorld = normalize((fr.invView * float4(dirEye, 0.0)).xyz);
     float mu = dot(dirWorld, L);
-    float phase = mix(hg(mu, 0.85), hg(mu, 0.3), 0.35);
+    // square sun (Style page): a wider, gentler forward lobe, a big soft glow that leaves the
+    // square visible inside it instead of burning it out
+    float phase = STYLE_TUNE.y > 0.5 ? hg(mu, 0.3) : mix(hg(mu, 0.85), hg(mu, 0.3), 0.35);
     // haze density: thin in clear weather, thicker in rain and towards dawn/dusk
     float sigma = mix(0.0016, 0.006, fr.params.y) * (1.0 + 0.8 * (1.0 - smoothstep(0.05, 0.4, L.y))) * SKY_TUNE.z;
     const int N = 16;
@@ -3290,12 +3493,17 @@ fragment float4 volumetric_fragment(FullscreenOut in [[stage_in]], constant AdvF
         float3 sn = sc.xyz / sc.w;
         float2 uv = float2(sn.x * 0.5 + 0.5, 0.5 - sn.y * 0.5);
         float v = (any(uv < 0.0) || any(uv > 1.0)) ? 1.0 : shadowMap.sample_compare(cmp, uv, sn.z - 0.0005);
+        // the clouds' shadow along the ray too: shafts under the clouds. Not under blocky clouds:
+        // their sharp shadows would cut the haze in front of the moon into black cut-outs
+        if (fr.flags.x & ADV_CLOUDS) {
+            float cs = cloudShadow(fr, cloudNoise, rep, fr.camera.xyz + world, L);
+            v *= STYLE_TUNE.z > 0.5 ? 1.0 : cs;
+        }
         // light shafts through stained glass take its colour
         vis += v * glassTransmit(fr, glassDepth, glassColor, world) * T * dt;
         T *= exp(-sigma * dt);
     }
-    float clouds = (fr.flags.x & ADV_CLOUDS) ? cloudShadow(fr, cloudNoise, rep, fr.camera.xyz + dirWorld * dist * 0.5, L) : 1.0;
-    float3 scatter = lightCol * phase * sigma * vis * clouds * 2.4;
+    float3 scatter = lightCol * phase * sigma * vis * 2.4;
     return float4(scatter, 1.0);
 }
 
@@ -3497,14 +3705,10 @@ kernel void exposure_kernel(texture2d<float> hdr [[texture(0)]], device float4* 
     }
 }
 
-static float3 aces(float3 x) {
-    const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
-    return saturate((x * (a * x + b)) / (x * (c * x + d) + e));
-}
-
 // Final grading of the tonemapped colour (user settings): saturation, contrast around
 // mid grey, vignette; returns gamma-encoded output. advlight.h mirrors it.
 static float3 grade(constant AdvFrame& fr, float3 c, float2 uv) {
+    c = styleGrade(c, styleGradeMode(fr));
     float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
     c = max(mix(float3(luma), c, POST_TUNE.z), 0.0);
     float3 g = toGamma(c);
@@ -3517,6 +3721,7 @@ fragment float4 tonemap_fragment(FullscreenOut in [[stage_in]], constant AdvFram
                                  texture2d<float> hdr [[texture(0)]], texture2d<float> bloom [[texture(1)]],
                                  sampler s [[sampler(0)]], device const float4* expState [[buffer(2)]]) {
     int2 px = int2(in.position.xy);
+    int gm = styleGradeMode(fr);
     float3 b = (fr.flags.x & ADV_BLOOM) ? bloom.sample(s, in.uv).rgb * (0.06 * fr.post.x) : float3(0);
     float exposure = fr.params.z * ((fr.flags.x & ADV_AUTOEXP) ? expState[0].x : 1.0);
     // under water: a slow, slight wobble of the whole image (Water: Underwater Distortion)
@@ -3526,17 +3731,17 @@ fragment float4 tonemap_fragment(FullscreenOut in [[stage_in]], constant AdvFram
         float t = fr.params.x;
         float2 o = float2(sin(in.uv.y * 23.0 + t * 1.9), cos(in.uv.x * 19.0 + t * 1.6)) * fr.tune[4].y * 1.5 /
                    float2(hdr.get_width(), hdr.get_height());
-        c = aces((hdr.sample(s, in.uv + o).rgb + b) * exposure);
+        c = styleTonemap((hdr.sample(s, in.uv + o).rgb + b) * exposure, gm);
     } else {
-        c = aces((hdr.read(uint2(px)).rgb + b) * exposure);
+        c = styleTonemap((hdr.read(uint2(px)).rgb + b) * exposure, gm);
     }
     if ((fr.flags.x & ADV_TAA) && !wobble) {
         // contrast-adaptive sharpening (after AMD CAS) to restore texture detail TAA softens
         int2 mx = int2(hdr.get_width(), hdr.get_height()) - 1;   // the output resolution (fr.screen is the scene's when upscaling)
-        float3 n = aces((hdr.read(uint2(clamp(px + int2(0, -1), int2(0), mx))).rgb + b) * exposure);
-        float3 w_ = aces((hdr.read(uint2(clamp(px + int2(-1, 0), int2(0), mx))).rgb + b) * exposure);
-        float3 e = aces((hdr.read(uint2(clamp(px + int2(1, 0), int2(0), mx))).rgb + b) * exposure);
-        float3 so = aces((hdr.read(uint2(clamp(px + int2(0, 1), int2(0), mx))).rgb + b) * exposure);
+        float3 n = styleTonemap((hdr.read(uint2(clamp(px + int2(0, -1), int2(0), mx))).rgb + b) * exposure, gm);
+        float3 w_ = styleTonemap((hdr.read(uint2(clamp(px + int2(-1, 0), int2(0), mx))).rgb + b) * exposure, gm);
+        float3 e = styleTonemap((hdr.read(uint2(clamp(px + int2(1, 0), int2(0), mx))).rgb + b) * exposure, gm);
+        float3 so = styleTonemap((hdr.read(uint2(clamp(px + int2(0, 1), int2(0), mx))).rgb + b) * exposure, gm);
         float3 mn = min(min(min(n, w_), min(e, so)), c), mxv = max(max(max(n, w_), max(e, so)), c);
         float3 amp = sqrt(saturate(min(mn, 1.0 - mxv) / max(mxv, 1e-4))) * POST_TUNE.y;   // sharpening setting
         float3 wgt = -amp / mix(8.0, 5.0, 0.55);

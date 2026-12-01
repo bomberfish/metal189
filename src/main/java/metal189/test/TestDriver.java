@@ -303,6 +303,8 @@ public final class TestDriver {
                     java.lang.reflect.Field f = metal189.config.Config.class.getField(a[1]);
                     if (f.getType() == boolean.class) f.setBoolean(null, Boolean.parseBoolean(a[2]));
                     else if (f.getType() == int.class) f.setInt(null, Integer.parseInt(a[2]));
+                    metal189.config.Options.Opt o = metal189.config.Options.get(a[1]);
+                    if (o != null && metal189.config.Options.isPreset(o.key)) metal189.config.Options.applyPreset(o);
                     metal189.world.Pipeline.apply();
                 } catch (Exception ex) {
                     Native.LOG.warn("metal189-test: config {}: {}", a[1], ex.toString());

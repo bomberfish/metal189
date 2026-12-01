@@ -134,6 +134,12 @@ public final class Tuning {
         t[73] = Config.rtSkyLight ? 1 : 0;
         t[74] = Config.rtBlockLight ? 1 : 0;
         t[75] = 1 << Config.rtBlockLightRays;
+        // style (style.h STYLE_TUNE): sky, sun and moon, clouds, pixel-locked lighting; colour grade
+        t[76] = Config.skyStyle;
+        t[77] = Config.sunMoonStyle;
+        t[78] = Config.cloudStyle;
+        t[79] = Config.pixelLighting ? 1 : 0;
+        t[80] = Config.colorGrade;
         return t;
     }
 }

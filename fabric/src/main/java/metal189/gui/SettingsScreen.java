@@ -112,14 +112,14 @@ public class SettingsScreen extends OptionsSubScreen {
     }
 
     private void pressed(Opt o) {
-        if ("rtLighting".equals(o.key)) o.set(Math.max(0, Options.rtLightingLevel()));   // cycle from what is in effect
+        if (Options.isPreset(o.key)) o.set(Math.max(0, Options.presetLevel(o.key)));   // cycle from what is in effect
         o.cycle(false);
         this.changed(o);
         this.refresh();
     }
 
     private void changed(Opt o) {
-        if ("rtLighting".equals(o.key)) Options.applyRtLighting(o.get());
+        if (Options.isPreset(o.key)) Options.applyPreset(o);
         Pipeline.apply();
     }
 
@@ -145,9 +145,9 @@ public class SettingsScreen extends OptionsSubScreen {
     private static String name(Opt o) { return I18n.get("metal189.opt." + o.key); }
 
     private static String value(Opt o) {
-        if ("rtLighting".equals(o.key)) {
-            int l = Options.rtLightingLevel();   // the level the individual settings add up to
-            return I18n.get(l < 0 ? "metal189.profile.custom" : "metal189.opt.rtLighting." + l);
+        if (Options.isPreset(o.key)) {
+            int l = Options.presetLevel(o.key);   // the level the individual settings add up to
+            return I18n.get(l < 0 ? "metal189.profile.custom" : "metal189.opt." + o.key + "." + l);
         }
         int v = o.get();
         String named = "metal189.opt." + o.key + "." + v;

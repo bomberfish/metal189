@@ -6,14 +6,10 @@
 // frame's exposure, ACES tonemap and vignette.
 #pragma once
 #include "adv.h"
+#include "style.h"
 
 static inline float3 fwdToLinear(float3 c) { return pow(max(c, 0.0), 2.2); }
 static inline float3 fwdToGamma(float3 c) { return pow(max(c, 0.0), 1.0 / 2.2); }
-
-static inline float3 fwdAces(float3 x) {
-    const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
-    return saturate((x * (a * x + b)) / (x * (c * x + d) + e));
-}
 
 static inline float2 fwdLutUv(float3 d) {
     float el = asin(clamp(d.y, -1.0, 1.0));
@@ -100,8 +96,9 @@ static float4 fwdLight(constant AdvFrame& fr, float4 rgba, float3 eyePos, float3
         c = mix(c, fogCol, fogF * fogF);
     }
     float exposure = fr.params.z * ((fr.flags.x & ADV_AUTOEXP) ? expState[0].x : 1.0);
-    c = fwdAces(c * exposure);
-    // grading as in adv.metal grade(): saturation, contrast, vignette (fr.tune[11])
+    int gm = styleGradeMode(fr);
+    c = styleGrade(styleTonemap(c * exposure, gm), gm);
+    // grading as in adv.metal grade(): style, saturation, contrast, vignette (fr.tune[11])
     float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
     c = max(mix(float3(luma), c, fr.tune[11].z), 0.0);
     float3 g = saturate((fwdToGamma(c) - 0.5) * fr.tune[11].w + 0.5);

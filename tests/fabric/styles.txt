@@ -1,0 +1,44 @@
+# The three styles at noon, sunset and night over the taiga coast
+sleep 2
+config shaders true
+world styles 1234567 default
+waitWorld
+cmd /gamemode creative
+fly
+cmd /gamerule advance_time false
+cmd /gamerule spawn_mobs false
+cmd /weather clear
+cmd /time set 6000
+cmd /tp @p 0 110 0 -45 12
+sleep 10
+config style 0
+sleep 2
+capture real_noon
+config style 1
+sleep 2
+capture styl_noon
+config style 2
+sleep 2
+capture vivid_noon
+cmd /time set 12300
+cmd /tp @p 0 100 0 -90 8
+config style 0
+sleep 3
+capture real_dusk
+config style 1
+sleep 2
+capture styl_dusk
+config style 2
+sleep 2
+capture vivid_dusk
+cmd /time set 18000
+config style 0
+sleep 3
+capture real_night
+config style 1
+sleep 2
+capture styl_night
+config style 2
+sleep 2
+capture vivid_night
+quit

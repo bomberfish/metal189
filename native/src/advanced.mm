@@ -762,7 +762,7 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
     fr.params = simd_make_float4(env.timeSeconds, rain, g_exposure, shadowRadius);
     fr.post = simd_make_float4(g_bloomStrength, 0, (float)env.handLight, 0);
     fr.screen = simd_make_float4(W, H, 1.0f / W, 1.0f / H);
-    fr.camera = simd_make_float4(env.camFracX + (float)(env.camBlockX & 1023), env.camFracY + (float)(env.camBlockY & 1023),
+    fr.camera = simd_make_float4(env.camFracX + (float)(env.camBlockX & 1023), env.camFracY + (float)env.camBlockY,
                                  env.camFracZ + (float)(env.camBlockZ & 1023), env.starBrightness);
     uint32_t features = g_features;
     if (env.dimension != 0) features &= ~(ADV_SHADOWS | ADV_RT_SHADOW); // no sun in the Nether / End
@@ -881,7 +881,9 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
     TexEntry* pbrS = g_pbrSpecular ? texture(g_pbrSpecular) : nullptr;
     if (pbrN && pbrN->tex && pbrS && pbrS->tex && g_tuning[31] > 0.5f) features |= ADV_PBR;   // tune[7].w: PBR enabled
     else features &= ~ADV_PBR;
-    bool cloudsOn = (features & ADV_CLOUDS) != 0;
+    // volumetric clouds are ray marched into a cloud map; blocky ones (tune[19].z, Style page) are
+    // traced per pixel where the sky is shaded and need no pass of their own
+    bool cloudsOn = (features & ADV_CLOUDS) != 0 && g_tuning[78] < 0.5f;
     fr.post.y = cloudsOn && S.cloudHistory && fr.taa.w > 0.5f ? 1.0f : 0.0f; // teleports reset the cloud history too
     if (!taaOn) fr.post.y = cloudsOn && S.cloudHistory ? 1.0f : 0.0f;
     S.cloudHistory = cloudsOn;
