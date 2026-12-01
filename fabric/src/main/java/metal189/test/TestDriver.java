@@ -138,7 +138,12 @@ public final class TestDriver {
                 return false;
             }
             case "config" -> {
-                metal189.config.Options.set(a[1], a[2]);
+                metal189.config.Options.Opt o = metal189.config.Options.get(a[1]);
+                if (o == null) Mtl.LOG.warn("metal189 test: no setting {}", a[1]);
+                else {
+                    o.parse(a[2]);
+                    metal189.world.Pipeline.apply();
+                }
                 return true;
             }
             case "fps" -> {

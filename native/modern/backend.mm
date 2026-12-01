@@ -237,6 +237,8 @@ static void residencyCommit(Device* d) {
 static Device* g_device = nullptr;   // the engine (rendering inside the game's frames) shares it
 
 EXPORT void* mb_device_handle_mtl(void* dev) { return (__bridge void*)((Device*)dev)->device; }
+EXPORT void* mb_device_queue(void* dev) { return (__bridge void*)((Device*)dev)->queue; }
+EXPORT void* mb_device_compiler(void* dev) { return (__bridge void*)((Device*)dev)->compiler; }
 
 static id<MTLRenderPipelineState> compilePipeline(Device* d, MTL4RenderPipelineDescriptor* pd, NSError** err) {
     return [d->compiler newRenderPipelineStateWithDescriptor:pd compilerTaskOptions:nil error:err];

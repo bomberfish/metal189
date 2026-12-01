@@ -1,0 +1,29 @@
+# Advanced pipeline look-dev: terrain and water at noon, sunset and night
+sleep 2
+config shaders true
+world look 1234567 default
+waitWorld
+fly
+cmd /gamerule advance_time false
+cmd /gamerule spawn_mobs false
+cmd /weather clear
+cmd /time set 6000
+cmd /tp @p 0 110 0 -45 20
+sleep 12
+capture A
+cmd /tp @p 0 80 0 135 25
+sleep 6
+capture B
+cmd /time set 12400
+cmd /tp @p 0 90 0 -90 5
+sleep 4
+capture C
+cmd /time set 18000
+sleep 3
+capture D
+config shaders false
+cmd /time set 6000
+cmd /tp @p 0 110 0 -45 20
+sleep 3
+capture E
+quit

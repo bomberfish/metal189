@@ -1,0 +1,34 @@
+package metal189.config;
+
+import java.io.File;
+import metal189.backend.Mtl;
+import metal189.engine.Eng;
+import net.fabricmc.loader.api.FabricLoader;
+
+/** The Fabric mod's side of {@link Config}. */
+public final class FabricPlatform implements Config.Platform {
+    private static boolean loaded;
+
+    /** Loads the settings once. */
+    public static synchronized void load() {
+        if (loaded) return;
+        loaded = true;
+        Config.platform = new FabricPlatform();
+        Config.load();
+    }
+
+    @Override
+    public File file() { return FabricLoader.getInstance().getConfigDir().resolve("metal189.properties").toFile(); }
+
+    @Override
+    public boolean rtAccelerated() { return Eng.rtAccelerated(); }
+
+    @Override
+    public void log(boolean warning, String message) {
+        if (warning) Mtl.LOG.warn(message);
+        else Mtl.LOG.info(message);
+    }
+
+    @Override
+    public void applyInput() {}
+}

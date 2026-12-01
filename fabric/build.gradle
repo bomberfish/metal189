@@ -4,6 +4,9 @@ plugins {
 
 base { archivesName = "metal189-fabric" }
 
+// settings shared with the 1.8.9 mod
+sourceSets.main.java.srcDir '../common/java'
+
 dependencies {
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"

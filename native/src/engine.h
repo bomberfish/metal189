@@ -54,6 +54,10 @@ struct Engine {
 
 Engine& engine();
 bool engineInit(const void* metallib, size_t metallibSize, int flags);
+#ifdef __OBJC__
+bool engineInitHosted(id<MTLDevice> dev, id<MTL4CommandQueue> queue, id<MTL4Compiler> compiler, const void* metallib, size_t metallibSize);
+#endif
+void engineHostedFrame();
 void beginFrame();
 void endFrame(const uint8_t* cmds, size_t len);
 void submitPartial(const uint8_t* cmds, size_t len);

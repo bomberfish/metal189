@@ -73,6 +73,40 @@ void FrameResources::reset() {
     stagingOffset = 0;
 }
 
+// Hosted (the Fabric backend owns the device, queue and frames): the engine renders inside the
+// host's command buffers. The host keeps at most kFramesInFlight frames in flight, so a frame
+// slot is free again when engineHostedFrame comes back to it.
+bool engineInitHosted(id<MTLDevice> dev, id<MTL4CommandQueue> queue, id<MTL4Compiler> compiler, const void* metallib, size_t metallibSize) {
+    if (g_engine) return true;
+    g_engine = new Engine();
+    Engine& e = *g_engine;
+    e.device = dev;
+    if (!m4::init(dev, queue, compiler)) return false;
+    e.queue = m4::mainQueue();
+    e.inflight = dispatch_semaphore_create(kFramesInFlight);
+    e.supportsRaytracing = dev.supportsRaytracing;
+    e.rtAccelerated = dev.supportsRaytracing && [dev supportsFamily:MTLGPUFamilyApple9];
+    NSError* err = nil;
+    dispatch_data_t data = dispatch_data_create(metallib, metallibSize, nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    e.library = [dev newLibraryWithData:data error:&err];
+    if (!e.library) {
+        log("failed to load shader library: %s", err.localizedDescription.UTF8String);
+        return false;
+    }
+    m4::setDefaultLibrary(e.library);
+    for (int i = 0; i < kFramesInFlight; i++) e.frames[i].init(dev, i);
+    log("hosted on %s (raytracing=%d, apple9=%d)", dev.name.UTF8String, (int)e.supportsRaytracing, (int)e.rtAccelerated);
+    return true;
+}
+
+void engineHostedFrame() {
+    Engine& e = engine();
+    if (e.frameIndex > 0) releaseDeferred();
+    e.frameIndex++;
+    e.cur = &e.frames[e.frameIndex % kFramesInFlight];
+    e.cur->reset();
+}
+
 void beginFrame() {
     Engine& e = engine();
     if (e.frameOpen) return;

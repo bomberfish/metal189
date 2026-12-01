@@ -87,6 +87,20 @@ void sectionHeapsUse(M4Render* enc) {
     [enc useHeaps:g_sectionHeaps.data() count:g_sectionHeaps.size() stages:MTLRenderStageVertex];
 }
 
+// A texture made outside the engine (the Fabric backend's), drawn from under an engine id.
+void textureExternal(int texId, id<MTLTexture> tex) {
+    if (!tex) {
+        g_textures.erase(texId);
+        return;
+    }
+    TexEntry& t = g_textures[texId];
+    t.tex = tex;
+    t.w = (int)tex.width;
+    t.h = (int)tex.height;
+    t.levels = (int)tex.mipmapLevelCount;
+    t.isDepth = false;
+}
+
 TexEntry* texture(int id) {
     auto it = g_textures.find(id);
     return it == g_textures.end() ? nullptr : &it->second;

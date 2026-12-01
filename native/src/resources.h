@@ -25,6 +25,7 @@ struct PendingUpload { id<MTLBuffer> src; size_t offset; size_t bytesPerRow; id<
 struct StagingAlloc { id<MTLBuffer> buffer; size_t offset; };
 
 TexEntry* texture(int id);
+void textureExternal(int texId, id<MTLTexture> tex);
 TexEntry* renderbuffer(int id);
 id<MTLBuffer> mesh(int id);
 const VertexLayout* layout(int id);

@@ -69,23 +69,34 @@ clean:
 
 .PHONY: all ios clean
 
-# ---- modern (Fabric, Minecraft 26.3): the Metal 4 renderpearl backend, arm64, macOS 26 ----
+# ---- modern (Fabric, Minecraft 26.3): the Metal 4 renderpearl backend and the engine, arm64, macOS 26 ----
 MODERN_BUILD    := build-modern
-MODERN_SRC      := $(wildcard modern/*.mm)
-MODERN_OBJ      := $(patsubst modern/%.mm,$(MODERN_BUILD)/obj/modern/%.o,$(MODERN_SRC))
+MODERN_JAVA     ?= /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home
+MODERN_SRC      := $(filter-out src/platform_ios.mm,$(SRC)) $(wildcard modern/*.mm)
+MODERN_OBJ      := $(patsubst %.mm,$(MODERN_BUILD)/obj/%.o,$(MODERN_SRC))
+MODERN_AIR      := $(patsubst shaders/%.metal,$(MODERN_BUILD)/air/%.air,$(SHADERS))
 MODERN_CXXFLAGS := -std=c++20 -O2 -g -fobjc-arc -fvisibility=hidden -Wall -Wextra -Wno-unused-parameter \
-                   -mmacosx-version-min=26.0 -arch arm64 -Isrc -Ishaders -Imodern
+                   -mmacosx-version-min=26.0 -arch arm64 -Isrc -Ishaders -Imodern \
+                   -I$(MODERN_JAVA)/include -I$(MODERN_JAVA)/include/darwin
 MODERN_LDFLAGS  := -dynamiclib -arch arm64 -mmacosx-version-min=26.0 \
-                   -framework Foundation -framework AppKit -framework Metal -framework MetalFX -framework QuartzCore \
+                   -framework Cocoa -framework Metal -framework MetalFX -framework QuartzCore -framework CoreVideo \
+                   -framework IOKit -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers \
                    -install_name @rpath/libmetal189.dylib
 
-modern: $(MODERN_BUILD)/libmetal189.dylib
+modern: $(MODERN_BUILD)/libmetal189.dylib $(MODERN_BUILD)/metal189.metallib
 
-$(MODERN_BUILD)/obj/modern/%.o: modern/%.mm $(wildcard modern/*.h)
+$(MODERN_BUILD)/obj/%.o: %.mm $(HDR) $(wildcard modern/*.h)
 	@mkdir -p $(dir $@)
 	clang++ $(MODERN_CXXFLAGS) -c $< -o $@
 
 $(MODERN_BUILD)/libmetal189.dylib: $(MODERN_OBJ)
 	clang++ $(MODERN_LDFLAGS) $(MODERN_OBJ) -o $@
+
+$(MODERN_BUILD)/air/%.air: shaders/%.metal $(wildcard shaders/*.h)
+	@mkdir -p $(dir $@)
+	xcrun -sdk macosx metal $(MTLFLAGS) -c $< -o $@
+
+$(MODERN_BUILD)/metal189.metallib: $(MODERN_AIR)
+	xcrun -sdk macosx metallib $(MODERN_AIR) -o $@
 
 .PHONY: modern

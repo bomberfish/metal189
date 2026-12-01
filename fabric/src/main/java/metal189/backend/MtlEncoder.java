@@ -50,6 +50,8 @@ public class MtlEncoder implements CommandEncoderBackend {
 
     /** Told about passes and frames (the engine hooks in here). */
     public interface FrameListener {
+        /** Before a pass opens: true when the listener drew what the pass's engine-drawn pipelines would (they are skipped). */
+        default boolean beforePass(MtlEncoder encoder, RenderPassDescriptor descriptor) { return false; }
         default void passBegan(MtlPass pass, RenderPassDescriptor descriptor) {}
         default void passEnding(MtlPass pass) {}
         default void beforeCommit(long frame) {}
@@ -102,7 +104,7 @@ public class MtlEncoder implements CommandEncoderBackend {
         }
     }
 
-    void destroyLater(Destroyable d) { this.frameDestroys.add(d); }
+    public void destroyLater(Destroyable d) { this.frameDestroys.add(d); }
 
     private void checkNotInPass(String what) {
         if (this.currentPass != null) throw new IllegalStateException("Cannot " + what + " inside a render pass");
@@ -164,6 +166,8 @@ public class MtlEncoder implements CommandEncoderBackend {
     @Override
     public RenderPassBackend createRenderPass(RenderPassDescriptor descriptor) {
         this.checkNotInPass("begin a render pass");
+        boolean engineDrew = false;
+        for (FrameListener l : this.listeners) engineDrew |= l.beforePass(this, descriptor);
         List<RenderPassDescriptor.Attachment<Optional<Vector4fc>>> attachments = descriptor.colorAttachments();
         int n = attachments.size();
         long[] colors = new long[n];
@@ -222,6 +226,7 @@ public class MtlEncoder implements CommandEncoderBackend {
         String label = this.device.labels() ? descriptor.label().get() : null;
         long enc = Mtl.passBegin(this.frame(), colors, mips, clearMask, clears, depth, depthMip, clearDepth, depthValue, width, height, label);
         this.currentPass = new MtlPass(this.device, this, enc, descriptor, colorTextures, depthTexture, width, height);
+        this.currentPass.skipEngineDrawn(engineDrew);
         for (FrameListener l : this.listeners) l.passBegan(this.currentPass, descriptor);
         return this.currentPass;
     }

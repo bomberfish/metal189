@@ -3,10 +3,16 @@
   "package": "metal189.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": [
+    "BufferBuilderMixin",
     "CreateWorldScreenAccessor",
+    "GameRendererMixin",
+    "LevelRendererMixin",
     "MinecraftMixin",
     "MouseHandlerMixin",
-    "PreferredGraphicsApiMixin"
+    "PreferredGraphicsApiMixin",
+    "RenderSectionMixin",
+    "SectionCompilerMixin",
+    "SkyRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1

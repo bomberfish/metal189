@@ -58,6 +58,8 @@ public class MetalBackend implements GpuBackend {
         }
         MtlDevice device = new MtlDevice(handle, debug.useLabels());
         Mtl.LOG.info("metal189: Metal 4 device {} (hardware ray tracing: {})", device.getDeviceInfo().name(), device.rayTracing());
+        metal189.config.FabricPlatform.load();
+        metal189.world.WorldRender.attach(device);
         return new FrontendGpuDevice(device);
     }
 }

@@ -69,6 +69,11 @@ public final class Mtl {
     /** Where the shader library was unpacked to. */
     public static Path libraryDir() { return libraryDir; }
 
+    /** A downcall into libmetal189 (for the engine bindings, metal189.engine.Eng). */
+    public static MethodHandle downcall(String name, FunctionDescriptor desc, boolean critical) {
+        return critical ? fn(name, desc, CRITICAL) : fn(name, desc);
+    }
+
     private static MethodHandle fn(String name, FunctionDescriptor desc, Linker.Option... options) {
         MemorySegment symbol = lookup.find(name).orElseThrow(() -> new UnsatisfiedLinkError("missing native symbol " + name));
         return LINKER.downcallHandle(symbol, desc, options);

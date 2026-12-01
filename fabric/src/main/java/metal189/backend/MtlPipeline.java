@@ -32,6 +32,13 @@ public class MtlPipeline implements BackendRenderPipeline {
     private final int primitive;
     private final float depthBias, depthSlope;
     private final BackendRenderPipeline.CreateInfo info;
+    private final boolean engineDrawn;
+
+    /** What the engine draws itself when the advanced pipeline is on: terrain and clouds. */
+    private static final java.util.Set<String> ENGINE_DRAWN = java.util.Set.of(
+        "minecraft:pipeline/solid_terrain", "minecraft:pipeline/solid_terrain_multidraw", "minecraft:pipeline/cutout_terrain",
+        "minecraft:pipeline/cutout_terrain_multidraw", "minecraft:pipeline/translucent_terrain", "minecraft:pipeline/translucent_terrain_multidraw",
+        "minecraft:pipeline/clouds", "minecraft:pipeline/flat_clouds");
     private boolean closed;
 
     private MtlPipeline(MtlDevice device, CreateInfo info, long state, long vlib, long flib, boolean[] used) {
@@ -52,6 +59,7 @@ public class MtlPipeline implements BackendRenderPipeline {
         this.wireframe = info.polygonMode() == PolygonMode.WIREFRAME;
         this.primitive = MtlFormats.primitive(info.primitiveTopology());
         this.fan = info.primitiveTopology() == PrimitiveTopology.TRIANGLE_FAN;
+        this.engineDrawn = ENGINE_DRAWN.contains(info.name());
     }
 
     public static MtlPipeline compile(MtlDevice device, CreateInfo info) {
@@ -151,6 +159,7 @@ public class MtlPipeline implements BackendRenderPipeline {
     public boolean cull() { return this.cull; }
     public boolean wireframe() { return this.wireframe; }
     public boolean fan() { return this.fan; }
+    public boolean engineDrawn() { return this.engineDrawn; }
     public int primitive() { return this.primitive; }
     public float depthBias() { return this.depthBias; }
     public float depthSlope() { return this.depthSlope; }

@@ -52,6 +52,7 @@ public class MtlPass implements RenderPassBackend {
     private @Nullable MtlBuffer indexBuffer;
     private int indexType, indexSize;
     private int sx, sy, sw = -1, sh = -1;
+    private boolean skipEngine;   // the engine drew this pass's terrain and clouds
 
     MtlPass(MtlDevice device, MtlEncoder encoder, long enc, RenderPassDescriptor descriptor, MtlTexture[] colorTargets,
             @Nullable MtlTexture depthTarget, int width, int height) {
@@ -67,6 +68,10 @@ public class MtlPass implements RenderPassBackend {
     }
 
     public long encoder() { return this.enc; }
+
+    void skipEngineDrawn(boolean skip) { this.skipEngine = skip; }
+
+    private boolean skipped() { return this.skipEngine && this.pipeline != null && this.pipeline.engineDrawn(); }
     public RenderPassDescriptor descriptor() { return this.descriptor; }
     public MtlTexture[] colorTargets() { return this.colorTargets; }
     public @Nullable MtlTexture depthTarget() { return this.depthTarget; }
@@ -229,6 +234,7 @@ public class MtlPass implements RenderPassBackend {
 
     @Override
     public void draw(int vertexCount, int instanceCount, int firstVertex, int firstInstance) {
+        if (this.skipped()) return;
         this.flush();
         if (this.pipeline != null && this.pipeline.fan()) {
             this.drawFan(null, 0L, vertexCount, instanceCount, firstVertex, firstInstance);
@@ -239,6 +245,7 @@ public class MtlPass implements RenderPassBackend {
 
     @Override
     public void drawIndexed(int indexCount, int instanceCount, int firstIndex, int vertexOffset, int firstInstance) {
+        if (this.skipped()) return;
         this.flush();
         MtlBuffer ib = this.requireIndexBuffer();
         if (this.pipeline != null && this.pipeline.fan()) {
@@ -251,6 +258,7 @@ public class MtlPass implements RenderPassBackend {
 
     @Override
     public void multiDrawIndexed(IntBuffer drawParameters, int instanceCount, int firstInstance, int drawCount) {
+        if (this.skipped()) return;
         this.flush();
         MtlBuffer ib = this.requireIndexBuffer();
         Mtl.passMultiDrawIndexed(this.enc, this.primitive(), MemorySegment.ofBuffer(drawParameters), drawCount, this.indexType, ib.handle(),
@@ -264,6 +272,7 @@ public class MtlPass implements RenderPassBackend {
 
     @Override
     public void drawIndexedIndirect(GpuBufferSlice commands, int drawCount) {
+        if (this.skipped()) return;
         this.flush();
         MtlBuffer ib = this.requireIndexBuffer();
         Mtl.passDrawIndexedIndirect(this.enc, this.primitive(), this.indexType, ib.handle(), ((MtlBuffer) commands.buffer()).handle(),
@@ -272,6 +281,7 @@ public class MtlPass implements RenderPassBackend {
 
     @Override
     public void multiDraw(IntBuffer drawParameters, int instanceCount, int firstInstance, int drawCount) {
+        if (this.skipped()) return;
         this.flush();
         Mtl.passMultiDraw(this.enc, this.primitive(), MemorySegment.ofBuffer(drawParameters), drawCount, instanceCount, firstInstance);
     }
@@ -283,6 +293,7 @@ public class MtlPass implements RenderPassBackend {
 
     @Override
     public void drawIndirect(GpuBufferSlice commands, int drawCount) {
+        if (this.skipped()) return;
         this.flush();
         Mtl.passDrawIndirect(this.enc, this.primitive(), ((MtlBuffer) commands.buffer()).handle(), commands.offset(), drawCount, 16);
     }
