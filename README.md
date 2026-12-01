@@ -1,6 +1,7 @@
 # metal189
 
-A native **Metal** rendering engine for **Minecraft 1.8.9 (Forge)** on macOS.
+A native **Metal** rendering engine for **Minecraft 1.8.9 (Forge)** on macOS, with a
+port to **Minecraft 26.3 (Fabric)** (see [Fabric (26.3)](#fabric-263)).
 
 metal189 replaces the game's OpenGL/LWJGL rendering entirely, in the spirit of
 VulkanMod: a native engine owns the window, the frame, the passes, terrain storage
@@ -17,6 +18,11 @@ entity models, GUI layout). It ships two renderers and an optional ray tracing t
   whole loaded world, ray-traced reflections (water, metals, polished and wet
   surfaces), ray-traced ambient occlusion, one-bounce global illumination, and
   ray-traced block light (torches and lava cast soft shadows) and sky light.
+
+Three **styles** set the look, and their parts can be mixed: *Realistic* (physically
+based sky, filmic colour), *Stylized* (painted sky, vibrant colours, lighting in whole
+texture pixels) and *Vivid* (square sun and moon, blocky clouds, thick haze, soft
+colours).
 
 It is an OptiFine replacement: if OptiFine is installed too, metal189 stays disabled
 (the game runs with vanilla OpenGL and a notice on the main menu explains why).
@@ -69,13 +75,20 @@ Intel Macs are not supported.
 | Setting | Default | What it does |
 |---|---|---|
 | Shaders | off | Advanced pipeline on/off (off = vanilla-exact renderer) |
+| Style | Realistic | Preset for the Style page and a few haze, bloom and colour settings; Custom once changed |
+| Sky | Physical | Physical (scattering model) or Painted (hand-picked colours, same brightness) |
+| Sun & Moon | Round | Round discs, or Minecraft-style squares (pixelated moon phases) |
+| Cloud Shape | Volumetric | Ray-marched clouds, or a layer of flat-topped block clouds with crisp shadows |
+| Colour Grade | Filmic | Filmic (ACES), Vibrant (muted colours lifted, warm/cool split) or Soft (gentle shoulder, pastel) |
+| Pixel-Locked Lighting | off | Shadows, smooth lighting and AO change in whole texture pixels |
+| Water Style | Smooth Waves | Smooth Waves, Pixel Waves, Vanilla Texture or Flat (still water) |
 | Shadows / Resolution / Distance | on, 4096, 112 | Sun/moon shadow map (PCF), snapped to texels |
 | Bloom / Bloom Strength | on, 100% | 6-level HDR bloom with bright-source compression |
 | Physical Sky | on | Rayleigh/Mie atmosphere, sun/moon discs, stars |
 | Water Effects | on | Waves, refraction with absorption, SSR, Fresnel, sun glint |
 | Waving Foliage | on | Plants bend from the base, leaves sway (shadows follow) |
 | Temporal AA | on | Jittered TAA with variance clipping + CAS sharpening |
-| Volumetric Clouds | on | Raymarched cumulus layer, cloud shadows on terrain |
+| Clouds | on | The pipeline's clouds (shape on the Style page), cloud shadows on terrain |
 | Light Shafts | on | Volumetric sun scattering through the shadow map |
 | Auto Exposure | on | Eye adaptation (scene log-average luminance, on the GPU) |
 | Ambient Occlusion | on | Screen-space AO (HBAO+ style, half resolution) on top of vanilla's baked AO |
@@ -172,6 +185,27 @@ launcher bypasses library validation).
 3. `tools/amethyst-jit.py --play "<profile>"` launches Amethyst, attaches Xcode's lldb,
    presses Play and serves Amethyst's JIT requests (what StikDebug does on the device),
    then detaches. Without `--play`, tap Play yourself once it says it is attached.
+
+## Fabric (26.3)
+
+`fabric/` is the same engine in Minecraft 26.3 with Fabric Loader (no Fabric API
+needed). It adds a Metal 4 backend to 26.3's GPU abstraction (renderpearl), so the
+vanilla renderer runs on Metal; with shaders on, the engine draws the world (terrain,
+water, sky, clouds, lighting and ray tracing) into Minecraft's main pass and vanilla
+draws entities, particles and the hand over it. Settings, styles, the settings screen
+(Video Settings → Rendering..., key K) and the settings file are the same as in the
+1.8.9 mod. Entities are not ray traced yet.
+
+Requirements: macOS 26 on Apple silicon, Java 25.
+
+```sh
+cd fabric
+JAVA_HOME=/path/to/jdk-25 ./gradlew build     # native library, metallib and the mod jar
+JAVA_HOME=/path/to/jdk-25 ./gradlew runClient # dev client
+```
+
+`tools/fabric-test.sh SCENE NAME` runs a scene script from `tests/fabric/` in the dev
+client (muted, never grabs the pointer) and writes captures to `captures/fabric/NAME/`.
 
 ## Development and testing
 
