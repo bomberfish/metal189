@@ -117,7 +117,14 @@ public final class WorldRender implements MtlEncoder.FrameListener {
     /** The engine's EnvCmd (commands.h). */
     private void writeEnv(Minecraft mc, LevelRenderState level, CameraRenderState cam) {
         float[] m = new float[16];
-        cam.viewRotationMatrix.get(m);
+        // Minecraft multiplies view bobbing and the hurt shake into the projection (projection =
+        // base * bob). The engine wants them in the view, as on 1.8.9: it rebuilds positions from
+        // depth along rays through the view space's origin, so a bob in the projection shifts
+        // every reconstructed point (shadow and light rays then start inside surfaces, and the
+        // RT lighting swims while walking). Same image: base * (bob * view).
+        Matrix4f base = new Matrix4f(cam.projectionMatrix);
+        Matrix4f view = new Matrix4f(base).invert().mul(projection).mul(cam.viewRotationMatrix);
+        view.get(m);
         for (int i = 0; i < 16; i++) env.set(ValueLayout.JAVA_FLOAT, i * 4L, m[i]);
         // The engine draws with a GL projection (depth -1..1, far at +1); Minecraft's is reversed
         // zero-to-one. Both are affine in view z, so clip z maps linearly: zGl = a * z + b * w.
@@ -127,7 +134,7 @@ public final class WorldRender implements MtlEncoder.FrameListener {
         float alpha = bg / b, beta = alpha * a - ag;
         depthAB[0] = alpha;
         depthAB[1] = beta;
-        Matrix4f p = new Matrix4f(projection);
+        Matrix4f p = base;
         p.m02(alpha * p.m02() + beta * p.m03());
         p.m12(alpha * p.m12() + beta * p.m13());
         p.m22(alpha * p.m22() + beta * p.m23());

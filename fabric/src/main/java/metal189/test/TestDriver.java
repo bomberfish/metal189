@@ -41,6 +41,8 @@ public final class TestDriver {
     private static long waitUntil;
     private static int waitFrames;
     private static boolean worldPending, waitingWorld, flying;
+    private static final float[] move = new float[5];
+    private static int moveFrames;
     private static String worldName, worldSeed, worldType;
     private static long fpsStart;
     private static int fpsFrames;
@@ -77,6 +79,14 @@ public final class TestDriver {
         if (flying && mc.player != null && mc.player.getAbilities().mayfly && !mc.player.getAbilities().flying) {
             mc.player.getAbilities().flying = true;
             mc.player.onUpdateAbilities();
+        }
+        if (moveFrames > 0 && mc.player != null) {   // the camera moves every frame, as when walking or turning
+            moveFrames--;
+            var pl = mc.player;
+            pl.setPos(pl.getX() + move[0], pl.getY() + move[1], pl.getZ() + move[2]);
+            pl.setYRot(pl.getYRot() + move[3]);
+            pl.setXRot(pl.getXRot() + move[4]);
+            pl.setOldPosAndRot();
         }
         if (waitingWorld) {
             if (mc.level == null || mc.player == null || mc.gui.screen() != null) return;
@@ -126,6 +136,32 @@ public final class TestDriver {
                 if (mc.player != null) {
                     mc.player.setYRot(Float.parseFloat(a[1]));
                     mc.player.setXRot(Float.parseFloat(a[2]));
+                }
+                return true;
+            }
+            case "move" -> {   // move DX DY DZ DYAW DPITCH FRAMES: per frame, while the script goes on
+                for (int i = 0; i < 5; i++) move[i] = Float.parseFloat(a[i + 1]);
+                moveFrames = Integer.parseInt(a[6]);
+                return true;
+            }
+            case "key" -> {   // key forward|back|left|right|jump|sprint on|off: hold or release a movement key
+                var o = mc.options;
+                var k = switch (a[1]) {
+                    case "back" -> o.keyDown;
+                    case "left" -> o.keyLeft;
+                    case "right" -> o.keyRight;
+                    case "jump" -> o.keyJump;
+                    case "sprint" -> o.keySprint;
+                    default -> o.keyUp;
+                };
+                k.setDown(a[2].equals("on"));
+                return true;
+            }
+            case "land" -> {   // stop flying
+                flying = false;
+                if (mc.player != null) {
+                    mc.player.getAbilities().flying = false;
+                    mc.player.onUpdateAbilities();
                 }
                 return true;
             }

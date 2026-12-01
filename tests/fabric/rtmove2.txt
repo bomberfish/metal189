@@ -1,0 +1,53 @@
+# RT while moving, inside a torch-lit room and over sunlit water: a frame mid-motion, then the
+# same view once the camera has stopped (any difference is temporal lag, smearing or offset)
+sleep 2
+config shaders true
+world rtmove2 42 flat
+waitWorld
+fly
+cmd /gamerule advance_time false
+cmd /gamerule spawn_mobs false
+cmd /time set 18000
+cmd /fill 0 -61 0 14 -54 14 minecraft:stone_bricks hollow
+cmd /fill 0 -60 6 0 -58 7 minecraft:air
+cmd /setblock 3 -60 3 minecraft:torch
+cmd /setblock 11 -60 11 minecraft:soul_lantern
+cmd /setblock 11 -60 3 minecraft:glowstone
+cmd /fill 5 -60 9 9 -60 13 minecraft:oak_planks
+cmd /fill 4 -60 4 4 -57 4 minecraft:iron_block
+cmd /tp @p 1.5 -59.5 1.5 -45 20
+hud off
+sleep 8
+capture A_still
+move 0 0 0 0.5 0 120
+wait 60
+capture B_turning
+move 0 0 0 0 0 1
+wait 1
+capture B_stopped0
+sleep 2
+capture B_settled
+move 0.04 0 0.04 0 0 90
+wait 60
+capture C_moving
+move 0 0 0 0 0 1
+wait 1
+capture C_stopped0
+sleep 2
+capture C_settled
+cmd /time set 4000
+cmd /fill -12 -61 -12 -2 -61 -2 minecraft:water
+cmd /fill -12 -60 -12 -2 -60 -2 minecraft:air
+cmd /setblock -7 -60 -7 minecraft:gold_block
+cmd /tp @p -14 -57 -14 -45 25
+sleep 4
+capture D_still
+move 0 0 0 0.5 0 120
+wait 60
+capture E_turning
+move 0 0 0 0 0 1
+wait 1
+capture E_stopped0
+sleep 2
+capture E_settled
+quit

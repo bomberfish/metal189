@@ -1,0 +1,28 @@
+# Walking (view bobbing) through a dark room holding a torch: RT block light and the held light
+sleep 2
+config shaders true
+world rtwalk2 42 flat
+waitWorld
+cmd /gamerule advance_time false
+cmd /gamerule spawn_mobs false
+cmd /gamemode creative
+cmd /time set 18000
+cmd /fill 0 -61 0 14 -54 20 minecraft:stone_bricks hollow
+cmd /setblock 3 -60 12 minecraft:torch
+cmd /setblock 11 -60 16 minecraft:lantern
+cmd /fill 4 -60 6 4 -57 6 minecraft:oak_planks
+cmd /item replace entity @p weapon.mainhand with minecraft:torch
+cmd /tp @p 7 -60 2 0 15
+hud off
+sleep 8
+capture still
+key forward on
+sleep 0.6
+capture w1
+capture w2
+capture w3
+capture w4
+capture w5
+capture w6
+key forward off
+quit
