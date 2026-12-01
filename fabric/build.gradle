@@ -1,0 +1,68 @@
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+base { archivesName = "metal189-fabric" }
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+}
+
+// The native library and shader library are shared with the 1.8.9 mod: ../native, `make modern`
+// (arm64, macOS 14+; the modern backend in ../native/modern on top of the engine in ../native/src).
+def nativeDir = file("../native")
+def nativeOut = file("../native/build-modern")
+tasks.register('buildNative', Exec) {
+	workingDir nativeDir
+	commandLine 'make', '-j8', 'modern'
+	inputs.dir "../native/src"
+	inputs.dir "../native/modern"
+	inputs.dir "../native/shaders"
+	inputs.file "../native/Makefile"
+	outputs.file new File(nativeOut, "libmetal189.dylib")
+	outputs.file new File(nativeOut, "metal189.metallib")
+}
+
+processResources {
+	dependsOn 'buildNative'
+	from(nativeOut) {
+		include 'libmetal189.dylib', 'metal189.metallib'
+		into 'natives'
+	}
+	def version = project.version
+	inputs.property "version", version
+	filesMatching("fabric.mod.json") { expand "version": version }
+	from(file("../LICENSE")) { into "META-INF" }
+	from(file("../NOTICE")) { into "META-INF" }
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 25
+	it.options.encoding = 'UTF-8'
+}
+
+java {
+	toolchain { languageVersion = JavaLanguageVersion.of(25) }
+}
+
+loom {
+	runs {
+		client {
+			vmArgs "--enable-native-access=ALL-UNNAMED"
+			runDir "run"
+			// -Pm189="key=value,key=value" passes metal189.* system properties (tests, benchmarks)
+			if (project.hasProperty("m189")) {
+				for (String kv : project.property("m189").toString().split(",")) {
+					vmArgs "-Dmetal189." + kv.trim()
+				}
+			}
+			if (project.hasProperty("world")) {
+				programArgs "--quickPlaySingleplayer", project.property("world")
+			}
+			if (project.hasProperty("username")) {
+				programArgs "--username", project.property("username")
+			}
+		}
+	}
+}

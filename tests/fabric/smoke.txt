@@ -1,0 +1,16 @@
+# Backend smoke test: a default world at noon, looking over terrain and water
+sleep 2
+world smoke 1234 default
+waitWorld
+fly
+cmd /gamerule advance_time false
+cmd /time set 6000
+cmd /weather clear
+cmd /tp @p 0 120 0 45 20
+sleep 8
+capture smoke_a
+cmd /tp @p 0 90 0 200 35
+sleep 5
+capture smoke_b
+fps 5
+quit

@@ -65,6 +65,27 @@ $(IOS_BUILD)/metal189.metallib: $(IOS_AIR)
 	xcrun -sdk iphoneos metallib $(IOS_AIR) -o $@
 
 clean:
-	rm -rf $(BUILD) $(IOS_BUILD)
+	rm -rf $(BUILD) $(IOS_BUILD) $(MODERN_BUILD)
 
 .PHONY: all ios clean
+
+# ---- modern (Fabric, Minecraft 26.3): the Metal 4 renderpearl backend, arm64, macOS 26 ----
+MODERN_BUILD    := build-modern
+MODERN_SRC      := $(wildcard modern/*.mm)
+MODERN_OBJ      := $(patsubst modern/%.mm,$(MODERN_BUILD)/obj/modern/%.o,$(MODERN_SRC))
+MODERN_CXXFLAGS := -std=c++20 -O2 -g -fobjc-arc -fvisibility=hidden -Wall -Wextra -Wno-unused-parameter \
+                   -mmacosx-version-min=26.0 -arch arm64 -Isrc -Ishaders -Imodern
+MODERN_LDFLAGS  := -dynamiclib -arch arm64 -mmacosx-version-min=26.0 \
+                   -framework Foundation -framework AppKit -framework Metal -framework MetalFX -framework QuartzCore \
+                   -install_name @rpath/libmetal189.dylib
+
+modern: $(MODERN_BUILD)/libmetal189.dylib
+
+$(MODERN_BUILD)/obj/modern/%.o: modern/%.mm $(wildcard modern/*.h)
+	@mkdir -p $(dir $@)
+	clang++ $(MODERN_CXXFLAGS) -c $< -o $@
+
+$(MODERN_BUILD)/libmetal189.dylib: $(MODERN_OBJ)
+	clang++ $(MODERN_LDFLAGS) $(MODERN_OBJ) -o $@
+
+.PHONY: modern

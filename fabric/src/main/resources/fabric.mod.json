@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "metal189",
+  "version": "${version}",
+  "name": "metal189",
+  "description": "A native Metal renderer for Minecraft on Apple silicon: a Metal backend, a deferred PBR pipeline and hardware ray tracing.",
+  "authors": ["bomberfish"],
+  "contact": {
+    "sources": "https://github.com/bomberfish/metal189"
+  },
+  "environment": "client",
+  "entrypoints": {},
+  "mixins": ["metal189.mixins.json"],
+  "depends": { "fabricloader": ">=0.19.0", "minecraft": "26.3", "java": ">=25" },
+  "breaks": { "sodium": "*", "iris": "*" }
+}

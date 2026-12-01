@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "package": "metal189.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "CreateWorldScreenAccessor",
+    "MinecraftMixin",
+    "PreferredGraphicsApiMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

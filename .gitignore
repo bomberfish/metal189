@@ -11,3 +11,4 @@ ref/
 .vscode/
 .venv/
 native/build-ios/
+native/build-modern/

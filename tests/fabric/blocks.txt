@@ -1,0 +1,18 @@
+# Close-up of a few kinds of blocks on a flat world at noon
+sleep 2
+world blocks 42 flat
+waitWorld
+fly
+cmd /gamerule advance_time false
+cmd /time set 6000
+cmd /weather clear
+cmd /fill 2 -60 2 8 -58 8 stone
+cmd /fill 2 -57 2 4 -57 4 oak_leaves
+cmd /setblock 6 -57 6 torch
+cmd /fill 10 -60 2 13 -60 5 water
+cmd /setblock 6 -57 3 glass
+cmd /summon pig 0 -60 6
+cmd /tp @p -3 -55 -3 -45 30
+sleep 6
+capture blocks_a
+quit
