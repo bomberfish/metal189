@@ -1,0 +1,33 @@
+plugins {
+	id 'fabric-loom' version "${loom_version}"
+}
+
+base { archivesName = "metal189-fabric-mc1.21.1" }
+
+apply from: rootProject.file('common.gradle')
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	mappings loom.officialMojangMappings()
+	modImplementation "net.fabricmc:fabric-loader:${project.fabric_loader_version}"
+	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+}
+
+processResources {
+	def version = project.version
+	inputs.property "version", version
+	filesMatching("fabric.mod.json") { expand "version": version }
+}
+
+loom {
+	mixin { defaultRefmapName = "metal189.refmap.json" }
+	runs {
+		client {
+			runDir "run"
+			// -Pm189="key=value,key=value" passes metal189.* system properties (tests)
+			if (project.hasProperty("m189")) {
+				for (String kv : project.property("m189").toString().split(",")) vmArgs "-Dmetal189." + kv.trim()
+			}
+		}
+	}
+}

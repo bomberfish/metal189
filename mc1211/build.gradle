@@ -1,0 +1,2 @@
+// Minecraft 1.21.1, for Fabric and NeoForge. Both compile the shared code in common/ (and the
+// settings shared with the other ports, ../common/java); see common.gradle.

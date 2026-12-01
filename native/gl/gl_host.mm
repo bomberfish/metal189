@@ -1,0 +1,466 @@
+// metal189 gl: the engine hosted next to Minecraft 1.21.1's OpenGL renderer (Fabric and NeoForge).
+// JNI for metal189.mc1211.engine.Natives (Java 21: no FFM).
+//
+// Minecraft keeps rendering with OpenGL. Each frame, before it would draw terrain, the engine
+// renders the world (terrain, sky, clouds, water, lighting, ray tracing) with Metal into two
+// IOSurfaces: colour (display-ready RGBA8) and depth (GL window depth as R32F). Once the GPU is
+// done, composite() draws them into Minecraft's bound framebuffer with OpenGL: the colour, and
+// the depth through gl_FragDepth, so what Minecraft draws afterwards (entities, block entities,
+// particles, Create's Flywheel instances, the hand) depth-tests against the world.
+//
+// The projection is Minecraft's (GL convention), so the engine's depth already is Minecraft's.
+#import "engine.h"
+#import "advanced.h"
+#import "resources.h"
+#import "raytrace.h"
+#import "voxels.h"
+#import "commands.h"
+#import "m4.h"
+#import <IOSurface/IOSurface.h>
+#import <OpenGL/OpenGL.h>
+#import <OpenGL/CGLIOSurface.h>
+#import <OpenGL/gl3.h>
+#include <jni.h>
+#include <vector>
+
+#define JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_metal189_mc1211_engine_Natives_##name
+
+using namespace m189;
+
+namespace {
+
+bool g_ok = false;
+id<MTLDevice> g_device = nil;
+
+// ---- the shared surfaces ----
+struct Shared {
+    int w = 0, h = 0;
+    IOSurfaceRef colorSurf = nullptr, depthSurf = nullptr;
+    id<MTLTexture> color = nil, depthOut = nil;   // Metal views of the surfaces
+    id<MTLTexture> depth = nil;                   // the engine's depth attachment
+    GLuint glColor = 0, glDepth = 0;              // GL rectangle textures on the surfaces
+    CGLContextObj glCtx = nullptr;
+} g_s;
+
+id<MTLRenderPipelineState> g_depthCopy = nil;     // engine depth -> R32F surface
+
+NSString* const kCopySource = @R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+struct VOut { float4 pos [[position]]; };
+vertex VOut gh_fullscreen(uint vid [[vertex_id]]) {
+    float2 p = float2((vid << 1) & 2, vid & 2);
+    VOut o;
+    o.pos = float4(p * 2.0 - 1.0, 0.0, 1.0);
+    return o;
+}
+fragment float gh_depth_copy(VOut in [[stage_in]], depth2d<float> src [[texture(0)]]) {
+    return src.read(uint2(in.pos.xy));
+}
+)MSL";
+
+IOSurfaceRef makeSurface(int w, int h, int bpe, uint32_t format) {
+    NSDictionary* p = @{
+        (id)kIOSurfaceWidth: @(w), (id)kIOSurfaceHeight: @(h), (id)kIOSurfaceBytesPerElement: @(bpe),
+        (id)kIOSurfacePixelFormat: @(format),
+    };
+    return IOSurfaceCreate((__bridge CFDictionaryRef)p);
+}
+
+void releaseGl() {
+    if (g_s.glColor || g_s.glDepth) {
+        GLuint t[2] = {g_s.glColor, g_s.glDepth};
+        glDeleteTextures(2, t);
+    }
+    g_s.glColor = g_s.glDepth = 0;
+}
+
+// (Re)creates the surfaces at the framebuffer's size. GL texture names are made on the render
+// thread with Minecraft's context current (in composite).
+bool ensureShared(int w, int h) {
+    if (g_s.w == w && g_s.h == h && g_s.color) return true;
+    g_s.color = g_s.depthOut = g_s.depth = nil;
+    if (g_s.colorSurf) CFRelease(g_s.colorSurf);
+    if (g_s.depthSurf) CFRelease(g_s.depthSurf);
+    releaseGl();
+    g_s.w = w;
+    g_s.h = h;
+    g_s.colorSurf = makeSurface(w, h, 4, 'BGRA');
+    g_s.depthSurf = makeSurface(w, h, 4, 0);
+    if (!g_s.colorSurf || !g_s.depthSurf) return false;
+    MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:NO];
+    d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    d.storageMode = MTLStorageModeShared;
+    g_s.color = [g_device newTextureWithDescriptor:d iosurface:g_s.colorSurf plane:0];   // GL reads it as BGRA: swizzled there
+    d.pixelFormat = MTLPixelFormatR32Float;
+    g_s.depthOut = [g_device newTextureWithDescriptor:d iosurface:g_s.depthSurf plane:0];
+    MTLTextureDescriptor* dd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float width:w height:h mipmapped:NO];
+    dd.storageMode = MTLStorageModePrivate;
+    dd.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    g_s.depth = [g_device newTextureWithDescriptor:dd];
+    g_s.color.label = @"world (shared with GL)";
+    g_s.depthOut.label = @"world depth (shared with GL)";
+    g_s.depth.label = @"engine depth";
+    return g_s.color && g_s.depthOut && g_s.depth;
+}
+
+bool initCopy() {
+    if (g_depthCopy) return true;
+    MTL4LibraryDescriptor* ld = [MTL4LibraryDescriptor new];
+    ld.source = kCopySource;
+    ld.name = @"metal189 gl host";
+    NSError* err = nil;
+    id<MTLLibrary> lib = [m4::compiler() newLibraryWithDescriptor:ld error:&err];
+    if (!lib) {
+        log("gl host shaders: %s", err.localizedDescription.UTF8String);
+        return false;
+    }
+    MTLRenderPipelineDescriptor* d = [MTLRenderPipelineDescriptor new];
+    d.vertexFunction = m4::function(lib, @"gh_fullscreen", nil, &err);
+    d.fragmentFunction = m4::function(lib, @"gh_depth_copy", nil, &err);
+    d.colorAttachments[0].pixelFormat = MTLPixelFormatR32Float;
+    g_depthCopy = d.vertexFunction && d.fragmentFunction ? m4::renderPipeline(d, &err) : nil;
+    if (!g_depthCopy) log("gl host depth copy: %s", err ? err.localizedDescription.UTF8String : "?");
+    return g_depthCopy != nil;
+}
+
+simd_float4x4 mat(const float* f) {
+    simd_float4x4 m;
+    memcpy(&m, f, sizeof m);
+    return m;
+}
+
+// ---- GL composite ----
+GLuint g_prog = 0, g_vao = 0;
+GLint g_uColor = -1, g_uDepth = -1, g_uHeight = -1;
+
+const char* kVs = R"GLSL(#version 150
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+)GLSL";
+// The engine draws GL-style (its targets are Minecraft's on 26.3: row 0 at the bottom), so
+// the surfaces' rows already run as GL's. Colour bytes are RGBA, read as BGRA: swizzled back.
+const char* kFs = R"GLSL(#version 150
+uniform sampler2DRect worldColor;
+uniform sampler2DRect worldDepth;
+uniform float height;
+out vec4 fragColor;
+void main() {
+    vec2 c = gl_FragCoord.xy;
+    fragColor = vec4(texture(worldColor, c).bgr, 1.0);
+    gl_FragDepth = texture(worldDepth, c).r;
+}
+)GLSL";
+
+GLuint compile(GLenum type, const char* src) {
+    GLuint s = glCreateShader(type);
+    glShaderSource(s, 1, &src, nullptr);
+    glCompileShader(s);
+    GLint ok = 0;
+    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char buf[1024];
+        glGetShaderInfoLog(s, sizeof buf, nullptr, buf);
+        log("gl composite shader: %s", buf);
+    }
+    return s;
+}
+
+bool initGl() {
+    if (g_prog) return true;
+    GLuint vs = compile(GL_VERTEX_SHADER, kVs), fs = compile(GL_FRAGMENT_SHADER, kFs);
+    g_prog = glCreateProgram();
+    glAttachShader(g_prog, vs);
+    glAttachShader(g_prog, fs);
+    glBindFragDataLocation(g_prog, 0, "fragColor");
+    glLinkProgram(g_prog);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    GLint ok = 0;
+    glGetProgramiv(g_prog, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char buf[1024];
+        glGetProgramInfoLog(g_prog, sizeof buf, nullptr, buf);
+        log("gl composite program: %s", buf);
+        glDeleteProgram(g_prog);
+        g_prog = 0;
+        return false;
+    }
+    g_uColor = glGetUniformLocation(g_prog, "worldColor");
+    g_uDepth = glGetUniformLocation(g_prog, "worldDepth");
+    g_uHeight = glGetUniformLocation(g_prog, "height");
+    glGenVertexArrays(1, &g_vao);
+    return true;
+}
+
+// GL rectangle textures on the surfaces (again after a resize or a new context).
+bool bindSurfaces() {
+    CGLContextObj ctx = CGLGetCurrentContext();
+    if (!ctx) return false;
+    if (ctx != g_s.glCtx) {
+        g_s.glCtx = ctx;
+        g_s.glColor = g_s.glDepth = 0;   // names of another context
+        g_prog = 0;
+        g_vao = 0;
+    }
+    if (g_s.glColor) return true;
+    GLint prevRect = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_RECTANGLE, &prevRect);
+    GLuint t[2];
+    glGenTextures(2, t);
+    g_s.glColor = t[0];
+    g_s.glDepth = t[1];
+    glBindTexture(GL_TEXTURE_RECTANGLE, g_s.glColor);
+    CGLError e1 = CGLTexImageIOSurface2D(ctx, GL_TEXTURE_RECTANGLE, GL_RGBA, g_s.w, g_s.h, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, g_s.colorSurf, 0);
+    glTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindTexture(GL_TEXTURE_RECTANGLE, g_s.glDepth);
+    CGLError e2 = CGLTexImageIOSurface2D(ctx, GL_TEXTURE_RECTANGLE, GL_R32F, g_s.w, g_s.h, GL_RED, GL_FLOAT, g_s.depthSurf, 0);
+    glTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindTexture(GL_TEXTURE_RECTANGLE, (GLuint)prevRect);
+    if (e1 != kCGLNoError || e2 != kCGLNoError) {
+        log("IOSurface textures: colour %d, depth %d", (int)e1, (int)e2);
+        releaseGl();
+        return false;
+    }
+    return true;
+}
+
+bool g_rendered = false;   // this frame's world is in the surfaces
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------
+
+JNI(jboolean, init)(JNIEnv* env, jclass, jstring metallibPath) {
+    if (g_ok) return JNI_TRUE;
+    @autoreleasepool {
+        const char* path = env->GetStringUTFChars(metallibPath, nullptr);
+        NSData* lib = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:path]];
+        env->ReleaseStringUTFChars(metallibPath, path);
+        if (!lib) {
+            log("no shader library");
+            return JNI_FALSE;
+        }
+        g_device = MTLCreateSystemDefaultDevice();
+        if (!g_device || ![g_device supportsFamily:MTLGPUFamilyMetal4]) {
+            log("no Metal 4 device");
+            return JNI_FALSE;
+        }
+        g_ok = engineInitHosted(g_device, nil, nil, lib.bytes, lib.length) && initCopy();
+        return g_ok ? JNI_TRUE : JNI_FALSE;
+    }
+}
+
+JNI(jstring, deviceName)(JNIEnv* env, jclass) {
+    return env->NewStringUTF(g_device ? g_device.name.UTF8String : "");
+}
+
+JNI(jboolean, rtSupported)(JNIEnv*, jclass) { return g_ok && engine().supportsRaytracing ? JNI_TRUE : JNI_FALSE; }
+JNI(jboolean, rtAccelerated)(JNIEnv*, jclass) { return g_ok && engine().rtAccelerated ? JNI_TRUE : JNI_FALSE; }
+JNI(void, setEnabled)(JNIEnv*, jclass, jboolean on) { advancedSetEnabled(on); }
+JNI(void, setFeatures)(JNIEnv*, jclass, jint f) { advancedSetFeatures((uint32_t)f); }
+JNI(void, setParam)(JNIEnv*, jclass, jint key, jint value) { advancedSetParam(key, value); }
+
+JNI(void, setTuning)(JNIEnv* env, jclass, jfloatArray values) {
+    jsize n = env->GetArrayLength(values);
+    std::vector<float> v((size_t)n);
+    env->GetFloatArrayRegion(values, 0, n, v.data());
+    advancedSetTuning(v.data(), (int)n);
+}
+
+// Direct buffers: materials and emissions (65536 bytes), light colours (65536 * 4).
+JNI(void, setTables)(JNIEnv* env, jclass, jobject mat, jobject emi, jobject col) {
+    @autoreleasepool {
+        advancedSetTables((const uint8_t*)env->GetDirectBufferAddress(mat), (const uint8_t*)env->GetDirectBufferAddress(emi),
+                          (const uint8_t*)env->GetDirectBufferAddress(col));
+    }
+}
+
+// layer: 0 solid, 1 cutout (mipmapped), 2 cutout, 3 translucent. Vertices: the engine's block
+// format (28 bytes) at a native address, positions relative to the section origin.
+JNI(void, sectionUpload)(JNIEnv*, jclass, jint sid, jint layer, jlong data, jlong bytes, jint vertices, jint ox, jint oy, jint oz) {
+    @autoreleasepool { sectionUpload(sid, layer, (const void*)data, (size_t)bytes, (uint32_t)vertices, ox, oy, oz); }
+}
+
+JNI(void, sectionSolid)(JNIEnv*, jclass, jint sid, jlong bits, jboolean emits, jboolean tinted) {
+    sectionSolid(sid, (const uint32_t*)bits, emits, tinted);
+}
+
+JNI(void, sectionDelete)(JNIEnv*, jclass, jint sid) {
+    @autoreleasepool { sectionDelete(sid); }
+}
+
+// A Metal texture the engine samples (the block atlas, PBR atlases): RGBA8 with `levels` mips,
+// shared storage so Java writes it directly (writeTexture). 0x0: forget it.
+JNI(void, createTexture)(JNIEnv*, jclass, jint texId, jint w, jint h, jint levels) {
+    @autoreleasepool {
+        if (w <= 0 || h <= 0) {
+            textureExternal(texId, nil);
+            return;
+        }
+        MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:levels > 1];
+        d.mipmapLevelCount = (NSUInteger)std::max(1, (int)levels);
+        d.storageMode = MTLStorageModeShared;
+        d.usage = MTLTextureUsageShaderRead;
+        id<MTLTexture> t = [g_device newTextureWithDescriptor:d];
+        t.label = [NSString stringWithFormat:@"texture %d", (int)texId];
+        textureExternal(texId, t);
+    }
+}
+
+// RGBA8 pixels (rowBytes apart) into a region of one level. Frames do not overlap (render waits
+// for the GPU), so the CPU write never races a read.
+JNI(void, writeTexture)(JNIEnv*, jclass, jint texId, jint level, jint x, jint y, jint w, jint h, jlong pixels, jint rowBytes) {
+    TexEntry* t = texture(texId);
+    if (!t || !t->tex || w <= 0 || h <= 0) return;
+    [t->tex replaceRegion:MTLRegionMake2D((NSUInteger)x, (NSUInteger)y, (NSUInteger)w, (NSUInteger)h) mipmapLevel:(NSUInteger)level
+                withBytes:(const void*)pixels bytesPerRow:(NSUInteger)rowBytes];
+}
+
+JNI(void, setPbr)(JNIEnv*, jclass, jint normalTex, jint specularTex) { advancedSetPbr(normalTex, specularTex); }
+
+// Renders the world into the shared surfaces (w x h, Minecraft's framebuffer) and waits for the
+// GPU. env: an EnvCmd (commands.h, direct buffer) with Minecraft's projection; ids/offs: the
+// visible sections nearest first and their origins relative to the camera; atlas: engine texture
+// id of the block atlas; samplers: GL sampling of it per layer (8 ints each); fog: start, end, rgba.
+JNI(jboolean, render)(JNIEnv* env, jclass, jobject envBuf, jintArray idsArr, jfloatArray offsArr, jint count, jint atlas,
+                      jintArray samplersArr, jfloatArray fogArr, jint w, jint h) {
+    g_rendered = false;
+    if (!g_ok || !advancedEnabled() || w <= 0 || h <= 0) return JNI_FALSE;
+    @autoreleasepool {
+        if (!ensureShared(w, h)) return JNI_FALSE;
+        std::vector<int32_t> ids((size_t)std::max(count, 0));
+        std::vector<float> offs((size_t)std::max(count, 0) * 3);
+        if (count > 0) {
+            env->GetIntArrayRegion(idsArr, 0, count, ids.data());
+            env->GetFloatArrayRegion(offsArr, 0, count * 3, offs.data());
+        }
+        uint32_t samplers[32];
+        env->GetIntArrayRegion(samplersArr, 0, 32, (jint*)samplers);
+        float fog[6];
+        env->GetFloatArrayRegion(fogArr, 0, 6, fog);
+
+        engineHostedFrame();
+        M4Cmd* cmd = [m4::mainQueue() commandBuffer];
+        cmd.label = @"metal189 world";
+        encodePendingResourceWork(cmd);
+
+        AdvWorld wd;
+        memcpy(&wd.env, env->GetDirectBufferAddress(envBuf), sizeof(EnvCmd));
+        wd.hasEnv = true;
+        wd.view = mat(wd.env.view);
+        wd.proj = mat(wd.env.proj);
+        wd.atlasTex = atlas;
+        memcpy(wd.layerSampler, samplers, sizeof wd.layerSampler);
+        wd.fogStart = fog[0];
+        wd.fogEnd = fog[1];
+        for (int i = 0; i < 4; i++) wd.fogColor[i] = fog[2 + i];
+        wd.cullOn = true;
+        for (int l = 0; l < 4; l++) wd.terrain[l].reserve((size_t)count);
+        for (int i = 0; i < count; i++) {
+            const Section* s = section(ids[(size_t)i]);
+            if (!s) continue;
+            AdvTerrainEntry e{(uint32_t)ids[(size_t)i], offs[(size_t)i * 3], offs[(size_t)i * 3 + 1], offs[(size_t)i * 3 + 2]};
+            for (int l = 0; l < 3; l++) if (s->layers[l]) wd.terrain[l].push_back(e);
+        }
+        for (int i = count - 1; i >= 0; i--) {   // translucent terrain far to near
+            const Section* s = section(ids[(size_t)i]);
+            if (s && s->layers[3]) wd.terrain[3].push_back({(uint32_t)ids[(size_t)i], offs[(size_t)i * 3], offs[(size_t)i * 3 + 1], offs[(size_t)i * 3 + 2]});
+        }
+
+        advancedRender(cmd, wd, g_s.color, g_s.depth);
+
+        MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
+        rp.colorAttachments[0].texture = g_s.depthOut;
+        rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+        M4Render* e = [cmd renderCommandEncoderWithDescriptor:rp];
+        e.label = @"depth for Minecraft";
+        [e setRenderPipelineState:g_depthCopy];
+        [e setFragmentTexture:g_s.depth atIndex:0];
+        [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [e endEncoding];
+
+        [cmd commit];
+        [cmd waitUntilCompleted];   // GL reads the surfaces next
+        if (cmd.status == MTLCommandBufferStatusError) {
+            log("world frame failed: %s", cmd.error.localizedDescription.UTF8String);
+            return JNI_FALSE;
+        }
+        g_rendered = true;
+        return JNI_TRUE;
+    }
+}
+
+// Draws the rendered world into the bound framebuffer (colour and depth), restoring the GL state
+// it touches: Minecraft caches its GL state, so nothing may change behind its back.
+JNI(jboolean, composite)(JNIEnv*, jclass) {
+    if (!g_rendered) return JNI_FALSE;
+    @autoreleasepool {
+        if (!bindSurfaces() || !initGl()) return JNI_FALSE;
+        GLint prog, vao, active, rect0, rect1, depthFunc, viewport[4];
+        GLboolean depthTest, depthMask, blend, cull, scissor, colorMask[4], stencil;
+        glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+        glGetIntegerv(GL_DEPTH_FUNC, &depthFunc);
+        glGetIntegerv(GL_VIEWPORT, viewport);
+        depthTest = glIsEnabled(GL_DEPTH_TEST);
+        blend = glIsEnabled(GL_BLEND);
+        cull = glIsEnabled(GL_CULL_FACE);
+        scissor = glIsEnabled(GL_SCISSOR_TEST);
+        stencil = glIsEnabled(GL_STENCIL_TEST);
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMask);
+        glGetBooleanv(GL_COLOR_WRITEMASK, colorMask);
+        glActiveTexture(GL_TEXTURE0);
+        glGetIntegerv(GL_TEXTURE_BINDING_RECTANGLE, &rect0);
+        glActiveTexture(GL_TEXTURE1);
+        glGetIntegerv(GL_TEXTURE_BINDING_RECTANGLE, &rect1);
+
+        glViewport(0, 0, g_s.w, g_s.h);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_ALWAYS);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_STENCIL_TEST);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glUseProgram(g_prog);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_RECTANGLE, g_s.glColor);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_RECTANGLE, g_s.glDepth);
+        glUniform1i(g_uColor, 0);
+        glUniform1i(g_uDepth, 1);
+        glUniform1f(g_uHeight, (float)g_s.h);
+        glBindVertexArray(g_vao);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+
+        glBindVertexArray((GLuint)vao);
+        glBindTexture(GL_TEXTURE_RECTANGLE, (GLuint)rect1);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_RECTANGLE, (GLuint)rect0);
+        glActiveTexture((GLenum)active);
+        glUseProgram((GLuint)prog);
+        glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        glDepthFunc((GLenum)depthFunc);
+        glDepthMask(depthMask);
+        glColorMask(colorMask[0], colorMask[1], colorMask[2], colorMask[3]);
+        (depthTest ? glEnable : glDisable)(GL_DEPTH_TEST);
+        (blend ? glEnable : glDisable)(GL_BLEND);
+        (cull ? glEnable : glDisable)(GL_CULL_FACE);
+        (scissor ? glEnable : glDisable)(GL_SCISSOR_TEST);
+        (stencil ? glEnable : glDisable)(GL_STENCIL_TEST);
+        return JNI_TRUE;
+    }
+}
+
+// Frees the ray tracing scene (ray tracing switched off).
+JNI(void, rtRelease)(JNIEnv*, jclass) {
+    @autoreleasepool { rtRelease(); }
+}

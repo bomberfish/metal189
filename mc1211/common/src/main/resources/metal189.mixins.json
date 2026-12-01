@@ -1,0 +1,22 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "metal189.mc1211.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "BufferBuilderMixin",
+    "ClientLevelMixin",
+    "CreateWorldScreenAccessor",
+    "GameRendererAccessor",
+    "LevelRendererMixin",
+    "MinecraftMixin",
+    "MouseHandlerMixin",
+    "NativeImageAccessor",
+    "SpriteContentsMixin",
+    "TextureAtlasMixin",
+    "VideoSettingsScreenMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

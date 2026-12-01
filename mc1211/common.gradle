@@ -1,0 +1,58 @@
+// Applied by fabric/ and neoforge/: the shared sources, the native library and the language file.
+sourceSets.main.java.srcDir rootProject.file('common/src/main/java')
+sourceSets.main.java.srcDir rootProject.file('../common/java')
+sourceSets.main.resources.srcDir rootProject.file('common/src/main/resources')
+
+// Compiled for Java 21 (Minecraft 1.21.1's), run and tested on an arm64 Java 25: the engine
+// needs Apple silicon, and the Java 21 builds installed here are x86_64 (Rosetta)
+java {
+	toolchain { languageVersion = JavaLanguageVersion.of(25) }
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 21
+	it.options.encoding = 'UTF-8'
+}
+
+// The engine and the OpenGL host: ../native, `make gl` (arm64, macOS 26).
+def nativeDir = rootProject.file('../native')
+def nativeOut = rootProject.file('../native/build-gl')
+def buildNative = tasks.register('buildNative', Exec) {
+	workingDir nativeDir
+	commandLine 'make', '-j8', 'gl'
+	inputs.dir rootProject.file('../native/src')
+	inputs.dir rootProject.file('../native/gl')
+	inputs.dir rootProject.file('../native/shaders')
+	inputs.file rootProject.file('../native/Makefile')
+	outputs.file new File(nativeOut, 'libmetal189.dylib')
+	outputs.file new File(nativeOut, 'metal189.metallib')
+}
+
+// The language file is shared with the 1.8.9 mod (.lang there, JSON here).
+def langJson = tasks.register('langJson') {
+	def src = rootProject.file('../src/main/resources/assets/metal189/lang/en_US.lang')
+	def out = layout.buildDirectory.dir('generated/lang')
+	inputs.file src
+	outputs.dir out
+	doLast {
+		def map = new LinkedHashMap()
+		src.eachLine('UTF-8') { line ->
+			int i = line.indexOf('=')
+			if (i > 0 && !line.startsWith('#')) map[line.substring(0, i)] = line.substring(i + 1)
+		}
+		def f = out.get().file('en_us.json').asFile
+		f.parentFile.mkdirs()
+		f.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(map)), 'UTF-8')
+	}
+}
+
+processResources {
+	dependsOn buildNative
+	from(langJson) { into 'assets/metal189/lang' }
+	from(nativeOut) {
+		include 'libmetal189.dylib', 'metal189.metallib'
+		into 'natives'
+	}
+	from(rootProject.file('../LICENSE')) { into 'META-INF' }
+	from(rootProject.file('../NOTICE')) { into 'META-INF' }
+}

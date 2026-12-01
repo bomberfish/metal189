@@ -1,0 +1,30 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "Apache-2.0"
+
+[[mods]]
+modId = "metal189"
+version = "${version}"
+displayName = "metal189"
+authors = "bomberfish"
+description = '''A Metal renderer for Minecraft on Apple silicon: a deferred PBR pipeline and hardware ray tracing, composited with Minecraft's own rendering.'''
+
+[[mixins]]
+config = "metal189.mixins.json"
+
+[[mixins]]
+config = "metal189.neoforge.mixins.json"
+
+[[dependencies.metal189]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1,)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.metal189]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1]"
+ordering = "NONE"
+side = "CLIENT"

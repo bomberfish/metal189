@@ -65,7 +65,7 @@ $(IOS_BUILD)/metal189.metallib: $(IOS_AIR)
 	xcrun -sdk iphoneos metallib $(IOS_AIR) -o $@
 
 clean:
-	rm -rf $(BUILD) $(IOS_BUILD) $(MODERN_BUILD)
+	rm -rf $(BUILD) $(IOS_BUILD) $(MODERN_BUILD) $(GL_BUILD)
 
 .PHONY: all ios clean
 
@@ -100,3 +100,36 @@ $(MODERN_BUILD)/metal189.metallib: $(MODERN_AIR)
 	xcrun -sdk macosx metallib $(MODERN_AIR) -o $@
 
 .PHONY: modern
+
+# ---- gl (Minecraft 1.21.1, Fabric and NeoForge): the engine composited into Minecraft's OpenGL
+# frame through IOSurfaces, JNI (Java 21), arm64, macOS 26 ----
+GL_BUILD    := build-gl
+GL_JAVA     ?= /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home
+GL_SRC      := $(filter-out src/platform_ios.mm src/jni_entry.mm,$(SRC)) $(wildcard gl/*.mm)
+GL_OBJ      := $(patsubst %.mm,$(GL_BUILD)/obj/%.o,$(GL_SRC))
+GL_AIR      := $(patsubst shaders/%.metal,$(GL_BUILD)/air/%.air,$(SHADERS))
+GL_CXXFLAGS := -std=c++20 -O2 -g -fobjc-arc -fvisibility=hidden -Wall -Wextra -Wno-unused-parameter \
+               -mmacosx-version-min=26.0 -arch arm64 -Isrc -Ishaders -Igl -DGL_SILENCE_DEPRECATION \
+               -I$(GL_JAVA)/include -I$(GL_JAVA)/include/darwin
+GL_LDFLAGS  := -dynamiclib -arch arm64 -mmacosx-version-min=26.0 \
+               -framework Cocoa -framework Metal -framework MetalFX -framework QuartzCore -framework CoreVideo \
+               -framework IOKit -framework IOSurface -framework OpenGL -framework CoreGraphics -framework ImageIO \
+               -framework UniformTypeIdentifiers -install_name @rpath/libmetal189.dylib
+
+gl: $(GL_BUILD)/libmetal189.dylib $(GL_BUILD)/metal189.metallib
+
+$(GL_BUILD)/obj/%.o: %.mm $(HDR) $(wildcard gl/*.h)
+	@mkdir -p $(dir $@)
+	clang++ $(GL_CXXFLAGS) -c $< -o $@
+
+$(GL_BUILD)/libmetal189.dylib: $(GL_OBJ)
+	clang++ $(GL_LDFLAGS) $(GL_OBJ) -o $@
+
+$(GL_BUILD)/air/%.air: shaders/%.metal $(wildcard shaders/*.h)
+	@mkdir -p $(dir $@)
+	xcrun -sdk macosx metal $(MTLFLAGS) -c $< -o $@
+
+$(GL_BUILD)/metal189.metallib: $(GL_AIR)
+	xcrun -sdk macosx metallib $(GL_AIR) -o $@
+
+.PHONY: gl

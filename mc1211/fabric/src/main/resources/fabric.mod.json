@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "metal189",
+  "version": "${version}",
+  "name": "metal189",
+  "description": "A Metal renderer for Minecraft on Apple silicon: a deferred PBR pipeline and hardware ray tracing, composited with Minecraft's own rendering.",
+  "authors": ["bomberfish"],
+  "license": "Apache-2.0",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["metal189.mc1211.fabric.FabricInit"]
+  },
+  "mixins": ["metal189.mixins.json", "metal189.fabric.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.16",
+    "fabric-api": "*",
+    "minecraft": "1.21.1",
+    "java": ">=21"
+  }
+}

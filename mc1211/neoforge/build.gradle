@@ -1,0 +1,33 @@
+plugins {
+	id 'net.neoforged.moddev' version "${moddev_version}"
+}
+
+base { archivesName = "metal189-neoforge-mc1.21.1" }
+
+apply from: rootProject.file('common.gradle')
+
+neoForge {
+	version = project.neoforge_version
+	runs {
+		client {
+			client()
+			gameDirectory = project.file('run')
+			// -Pm189="key=value,key=value" passes metal189.* system properties (tests)
+			if (project.hasProperty("m189")) {
+				for (String kv : project.property("m189").toString().split(",")) {
+					int i = kv.indexOf('=')
+					systemProperty "metal189." + kv.substring(0, i).trim(), kv.substring(i + 1).trim()
+				}
+			}
+		}
+	}
+	mods {
+		metal189 { sourceSet sourceSets.main }
+	}
+}
+
+processResources {
+	def version = project.version
+	inputs.property "version", version
+	filesMatching("META-INF/neoforge.mods.toml") { expand "version": version }
+}

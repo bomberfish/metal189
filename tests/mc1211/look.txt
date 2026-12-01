@@ -1,0 +1,25 @@
+# 1.21.1: the engine's world composited into Minecraft's frame, noon and sunset, then vanilla
+sleep 2
+config shaders true
+world look 1234567 default
+waitWorld
+fly
+cmd /gamerule doDaylightCycle false
+cmd /gamerule doMobSpawning false
+cmd /weather clear
+cmd /time set 6000
+cmd /tp @p 0 110 0 -45 20
+hud off
+sleep 12
+capture A
+cmd /summon minecraft:pig ~3 ~-3 ~3 {NoAI:1b}
+cmd /time set 12400
+cmd /tp @p 0 90 0 -90 5
+sleep 4
+capture B
+config shaders false
+cmd /time set 6000
+cmd /tp @p 0 110 0 -45 20
+sleep 3
+capture C
+quit

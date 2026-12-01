@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "metal189.mc1211.neoforge.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "SectionCompilerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
