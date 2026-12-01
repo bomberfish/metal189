@@ -281,3 +281,5 @@ metal189.opt.colorGrade.1=Vibrant
 metal189.opt.colorGrade.2=Soft
 metal189.opt.pixelLighting=Pixel-Locked Lighting
 metal189.opt.pixelLighting.desc=Shadows, cloud shadows, smooth lighting and ambient occlusion change in whole texture pixels (1/16 of a block) instead of smoothly, so lighting matches the blocky textures.
+metal189.opt.retina=Retina Resolution
+metal189.opt.retina.desc=Render at the display's full pixel density. Off, the game renders at half the width and height on a Retina display (a quarter of the pixels) and macOS scales it up: much faster, slightly softer. Applies after a restart. For the world alone, MetalFX Render Scale lowers it further.

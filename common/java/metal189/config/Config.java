@@ -127,6 +127,7 @@ public final class Config {
     public static int pbrSpecularStrength = 100;
     public static int pbrEmissionStrength = 100;
     public static int upscaling = 0;              // MetalFX: 0 off, 1 spatial, 2 temporal, 3 denoised (macOS 26)
+    public static boolean retina = false;        // the window at the display's full pixel density (Fabric; on restart)
     public static int renderScale = 67;           // percent of the output resolution the scene renders at
     public static boolean frameInterpolation = false;   // MetalFX frame interpolation (macOS 26)
     public static int reflections = 2;            // 0 off, 1 screen-space, 2 world-space (ray-traced: RT page)

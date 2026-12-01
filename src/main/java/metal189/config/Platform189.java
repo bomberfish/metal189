@@ -28,4 +28,8 @@ public final class Platform189 implements Config.Platform {
         Native.setOption(5, Config.ctrlClickRightClick ? 1 : 0);
         metal189.terrain.Limits.apply();
     }
+
+    /** 1.8.9 renders at 1x unless -Dmetal189.retina is given (the window exists before the settings load). */
+    @Override
+    public boolean supports(String key) { return !"retina".equals(key); }
 }

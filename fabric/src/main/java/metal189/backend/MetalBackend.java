@@ -45,6 +45,11 @@ public class MetalBackend implements GpuBackend {
     public long createWindow(@Nullable String title, int width, int height, long flags) {
         // test runs open their window in the background, without taking focus from what the user is doing
         if (metal189.test.TestDriver.active()) org.lwjgl.sdl.SDLHints.SDL_SetHint("SDL_WINDOW_ACTIVATE_WHEN_SHOWN", "0");
+        // Retina Resolution off (the default): no high pixel density, so the window's backing store
+        // and Minecraft's framebuffer are in points (1x) and macOS scales the result up. At 2x a
+        // large display means a 5-6K framebuffer, which costs far more than it shows.
+        metal189.config.FabricPlatform.load();
+        if (!metal189.config.Config.retina) flags &= ~SDLVideo.SDL_WINDOW_HIGH_PIXEL_DENSITY;
         return SDLVideo.SDL_CreateWindow(title, width, height, SDLVideo.SDL_WINDOW_METAL | flags);
     }
 
