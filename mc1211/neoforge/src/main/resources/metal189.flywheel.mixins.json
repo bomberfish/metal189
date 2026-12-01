@@ -1,0 +1,13 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "metal189.mc1211.neoforge.flywheel.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "BaseInstancerAccessor",
+    "EmbeddedEnvironmentAccessor"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

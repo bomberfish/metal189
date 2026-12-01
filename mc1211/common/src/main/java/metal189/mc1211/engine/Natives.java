@@ -27,6 +27,12 @@ public final class Natives {
     /** RGBA8 pixels at a native address into a region of one level. */
     public static native void writeTexture(int id, int level, int x, int y, int width, int height, long pixels, int rowBytes);
     public static native void setPbr(int normalTex, int specularTex);
+    /**
+     * This frame's moving geometry (Create's Flywheel instances): camera-relative quads, 32 bytes
+     * per vertex (position f32x3, colour u8x4, uv f32x2, lightmap i16x2 0..240, normal i8x3), and
+     * per draw {first vertex, vertex count, texture id, flags (1 alpha test, 2 cull), material id}.
+     */
+    public static native void setGeometry(long data, long bytes, int[] draws, int drawCount);
     /** Renders the world into the shared surfaces and waits for the GPU; see gl_host.mm. */
     public static native boolean render(ByteBuffer env, int[] ids, float[] offsets, int count, int atlas, int[] samplers, float[] fog,
                                         int width, int height);

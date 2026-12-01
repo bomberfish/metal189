@@ -15,6 +15,9 @@ config = "metal189.mixins.json"
 [[mixins]]
 config = "metal189.neoforge.mixins.json"
 
+[[mixins]]
+config = "metal189.flywheel.mixins.json"
+
 [[dependencies.metal189]]
 modId = "neoforge"
 type = "required"

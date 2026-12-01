@@ -25,5 +25,7 @@ public class NeoInit {
         });
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> Keys.handle(Minecraft.getInstance()));
         container.registerExtensionPoint(IConfigScreenFactory.class, (mod, parent) -> new SettingsScreen(parent));
+        // Create's moving parts lit by the engine (Flywheel's classes are only touched when it is there)
+        if (net.neoforged.fml.ModList.get().isLoaded("flywheel")) metal189.mc1211.neoforge.flywheel.FlywheelSupport.init();
     }
 }

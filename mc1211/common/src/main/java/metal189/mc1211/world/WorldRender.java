@@ -40,6 +40,16 @@ public final class WorldRender {
     private static final int[] SAMPLERS = new int[32];
     private static final float[] FOG = new float[6];
     private static boolean drawn;
+    /**
+     * Moving geometry for the engine (a loader's Flywheel support): called each frame before the
+     * engine renders, with the camera position and partial tick; hands its quads to
+     * Natives.setGeometry. Null without it.
+     */
+    public static GeometrySource geometry;
+
+    public interface GeometrySource {
+        void collect(Vec3 camera, float partialTick);
+    }
 
     static {
         // GL sampling of the block atlas per layer: crisp texels between mip levels
@@ -85,6 +95,15 @@ public final class WorldRender {
         FOG[3] = fc[1];
         FOG[4] = fc[2];
         FOG[5] = 1f;
+        if (geometry != null) {
+            try {
+                geometry.collect(camera.getPosition(), partialTick);
+            } catch (Throwable t) {
+                metal189.mc1211.Metal189.LOG.warn("metal189: moving geometry failed", t);
+                geometry = null;
+                Natives.setGeometry(0L, 0L, new int[0], 0);
+            }
+        }
         RenderTarget target = mc.getMainRenderTarget();
         drawn = Natives.render(ENV, ids, offsets, count, AtlasMirror.ATLAS_ID, SAMPLERS, FOG, target.width, target.height)
             && Natives.composite();

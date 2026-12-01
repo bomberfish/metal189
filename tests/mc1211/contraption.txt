@@ -1,0 +1,26 @@
+# A Create contraption (a mechanical piston pushing a gold block up) drawn by the engine:
+# Flywheel embeddings placed with their pose, shadows included
+sleep 2
+config shaders true
+world contraption 42 flat
+waitWorld
+fly
+cmd /gamerule doDaylightCycle false
+cmd /gamerule doMobSpawning false
+cmd /weather clear
+cmd /time set 4000
+cmd /fill -2 -61 -2 12 -61 14 minecraft:stone
+cmd /fill 5 -60 6 5 -58 6 create:piston_extension_pole[facing=up]
+cmd /setblock 6 -57 6 create:creative_motor[facing=west]
+cmd /setblock 5 -57 6 create:mechanical_piston[facing=up]
+cmd /setblock 5 -56 6 minecraft:gold_block
+cmd /tp @p 5 -55 -1 0 10
+hud off
+sleep 4
+capture c1
+sleep 3
+capture c2
+config shaders false
+sleep 2
+capture off
+quit

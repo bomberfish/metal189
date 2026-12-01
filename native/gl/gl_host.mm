@@ -231,6 +231,22 @@ bool bindSurfaces() {
 
 bool g_rendered = false;   // this frame's world is in the surfaces
 
+// ---- moving geometry from Java (Create's Flywheel instances): drawn by the engine like entities ----
+constexpr int kGeoFormat = 9001;   // vertex layout id: position f32x3, colour u8x4, uv f32x2, lightmap i16x2, normal i8x3
+constexpr int kGeoStride = 32;
+id<MTLBuffer> g_geoBuf = nil;
+std::vector<AdvGeometry> g_geometry;   // this frame's draws (mv set at render)
+
+void registerGeoFormat() {
+    //                      kind, GL type, count, offset, normalised
+    const int32_t attrs[] = {0, 0x1406, 3, 0, 0,    // position: float
+                             1, 0x1401, 4, 12, 1,   // colour: unsigned byte
+                             2, 0x1406, 2, 16, 0,   // uv: float
+                             3, 0x1402, 2, 24, 0,   // lightmap: short (0..240)
+                             4, 0x1400, 3, 28, 1};  // normal: byte
+    formatRegister(kGeoFormat, kGeoStride, attrs, 5);
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -251,6 +267,7 @@ JNI(jboolean, init)(JNIEnv* env, jclass, jstring metallibPath) {
             return JNI_FALSE;
         }
         g_ok = engineInitHosted(g_device, nil, nil, lib.bytes, lib.length) && initCopy();
+        if (g_ok) registerGeoFormat();
         return g_ok ? JNI_TRUE : JNI_FALSE;
     }
 }
@@ -323,6 +340,57 @@ JNI(void, writeTexture)(JNIEnv*, jclass, jint texId, jint level, jint x, jint y,
 
 JNI(void, setPbr)(JNIEnv*, jclass, jint normalTex, jint specularTex) { advancedSetPbr(normalTex, specularTex); }
 
+// This frame's moving geometry (Create's Flywheel instances), camera-relative quads in the 32-byte
+// layout above at a native address; draws: per draw {first vertex, vertex count, texture id,
+// flags (1 alpha test, 2 back-face culling), material id}. Drawn by the next render (G-buffer,
+// shadow map, ray tracing), then forgotten.
+JNI(void, setGeometry)(JNIEnv* env, jclass, jlong data, jlong bytes, jintArray drawsArr, jint drawCount) {
+    @autoreleasepool {
+        g_geometry.clear();
+        if (!g_ok || bytes <= 0 || drawCount <= 0) return;
+        if (!g_geoBuf || g_geoBuf.length < (NSUInteger)bytes) {
+            NSUInteger cap = std::max<NSUInteger>((NSUInteger)bytes + (NSUInteger)bytes / 2, 1u << 20);
+            g_geoBuf = [g_device newBufferWithLength:cap options:MTLResourceStorageModeShared];
+            g_geoBuf.label = @"moving geometry";
+        }
+        memcpy(g_geoBuf.contents, (const void*)data, (size_t)bytes);
+        std::vector<int32_t> d((size_t)drawCount * 5);
+        env->GetIntArrayRegion(drawsArr, 0, drawCount * 5, d.data());
+        for (int i = 0; i < drawCount; i++) {
+            const int32_t* r = &d[(size_t)i * 5];
+            if (r[1] < 4) continue;
+            AdvGeometry g{};
+            g.vb = g_geoBuf;
+            g.vbOffset = 0;
+            g.format = kGeoFormat;
+            g.prim = 7;   // GL_QUADS
+            g.count = (uint32_t)r[1] & ~3u;
+            g.firstVertex = (uint32_t)r[0];
+            g.indexedArena = false;
+            g.texMat = matrix_identity_float4x4;
+            g.tex = r[2];
+            const uint32_t sampler[8] = {0x2702, 0x2600, 0x812F, 0x812F, 1000, 0, 0, 0};   // nearest, mipmapped, clamped
+            memcpy(g.sampler, sampler, sizeof sampler);
+            float lodMin = -1000.f, lodMax = 1000.f, aniso = 1.f;
+            memcpy(&g.sampler[5], &lodMin, 4);
+            memcpy(&g.sampler[6], &lodMax, 4);
+            memcpy(&g.sampler[7], &aniso, 4);
+            g.alphaTest = (r[3] & 1) != 0;
+            g.alphaRef = 0.1f;
+            g.cull = (r[3] & 2) != 0;
+            g.cullFace = 0x405;    // GL_BACK
+            g.frontFace = 0x901;   // GL_CCW
+            g.shadowOnly = false;
+            g.item.color = simd_make_float4(1, 1, 1, 1);
+            g.item.normal = simd_make_float4(0, 1, 0, 0);
+            g.item.lightmap = simd_make_float4(0, 0, 0, 0);
+            g.item.alpha = simd_make_float4(0.1f, 4.0f /* GL_GREATER */, 0.0f, (float)r[4]);
+            g.item.overlay = simd_make_float4(0, 0, 0, 0);
+            g_geometry.push_back(g);
+        }
+    }
+}
+
 // Renders the world into the shared surfaces (w x h, Minecraft's framebuffer) and waits for the
 // GPU. env: an EnvCmd (commands.h, direct buffer) with Minecraft's projection; ids/offs: the
 // visible sections nearest first and their origins relative to the camera; atlas: engine texture
@@ -371,6 +439,15 @@ JNI(jboolean, render)(JNIEnv* env, jclass, jobject envBuf, jintArray idsArr, jfl
             const Section* s = section(ids[(size_t)i]);
             if (s && s->layers[3]) wd.terrain[3].push_back({(uint32_t)ids[(size_t)i], offs[(size_t)i * 3], offs[(size_t)i * 3 + 1], offs[(size_t)i * 3 + 2]});
         }
+
+        // moving geometry: camera-relative, so the view (rotation, view bobbing) is its model-view
+        for (AdvGeometry& g : g_geometry) {
+            g.mv = wd.view;
+            g.normal = wd.view;
+            g.normal.columns[3] = simd_make_float4(0, 0, 0, 1);
+            wd.geometry.push_back(g);
+        }
+        g_geometry.clear();
 
         advancedRender(cmd, wd, g_s.color, g_s.depth);
 

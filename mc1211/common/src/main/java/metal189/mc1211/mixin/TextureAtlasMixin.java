@@ -20,7 +20,10 @@ public class TextureAtlasMixin {
     @Inject(method = "upload", at = @At("TAIL"))
     private void metal189$end(SpriteLoader.Preparations prep, CallbackInfo ci) {
         AtlasMirror.end();
-        if (TextureAtlas.LOCATION_BLOCKS.equals(((TextureAtlas) (Object) this).location())) PbrAtlas.onUpload(prep);
+        if (TextureAtlas.LOCATION_BLOCKS.equals(((TextureAtlas) (Object) this).location())) {
+            PbrAtlas.onUpload(prep);
+            metal189.mc1211.world.TextureMirror.clear();   // resources reloaded
+        }
     }
 
     @Inject(method = "cycleAnimationFrames", at = @At("HEAD"))
