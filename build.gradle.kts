@@ -11,6 +11,9 @@ java {
     toolchain.languageVersion.set(JavaLanguageVersion.of(8))
 }
 
+// settings shared with the Fabric mod (fabric/)
+sourceSets.main { java.srcDir("common/java") }
+
 loom {
     forge {
         pack200Provider.set(dev.architectury.pack200.java.Pack200Adapter())

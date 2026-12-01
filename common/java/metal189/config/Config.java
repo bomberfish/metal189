@@ -7,12 +7,23 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Properties;
-import metal189.engine.Native;
-import net.minecraft.client.Minecraft;
 
-/** User settings, persisted to config/metal189.properties. */
+/**
+ * User settings, persisted to config/metal189.properties. Shared by the 1.8.9 and Fabric mods
+ * (common/java): what differs between them goes through {@link Platform}.
+ */
 public final class Config {
     private Config() {}
+
+    /** What the settings need from the mod they run in. */
+    public interface Platform {
+        File file();                     // the settings file
+        boolean rtAccelerated();         // hardware ray tracing (profiles turn ray tracing on with it)
+        void log(boolean warning, String message);
+        void applyInput();               // input options changed (the 1.8.9 platform layer)
+    }
+
+    public static Platform platform;
 
     public static boolean shaders = false;
     public static boolean shadows = true;
@@ -122,12 +133,7 @@ public final class Config {
     public static final int[] SHADOW_RESOLUTIONS = {2048, 4096, 8192};
     public static final int[] SHADOW_DISTANCES = {64, 96, 112, 128, 160, 192};
 
-    private static File file;
-
-    public static File file() {
-        if (file == null) file = new File(new File(Minecraft.getMinecraft().mcDataDir, "config"), "metal189.properties");
-        return file;
-    }
+    public static File file() { return platform.file(); }
 
     public static void load() {
         Options.all();   // the registry records defaults before any value is loaded
@@ -139,7 +145,7 @@ public final class Config {
                 in = new FileInputStream(f);
                 p.load(in);
             } catch (IOException e) {
-                Native.LOG.warn("metal189: cannot read {}: {}", f, e.toString());
+                platform.log(true, "metal189: cannot read " + f + ": " + e);
             } finally {
                 if (in != null) try { in.close(); } catch (IOException ignored) {}
             }
@@ -159,12 +165,11 @@ public final class Config {
         if (rtGi != null && p.getProperty("globalIllumination") == null)
             p.setProperty("globalIllumination", Boolean.parseBoolean(rtGi.trim()) ? "2" : "0");
         // a first start takes the default (High) profile, ray tracing included on hardware that accelerates it
-        if (!f.isFile()) Options.applyProfile(Options.DEFAULT_PROFILE, metal189.world.Pipeline.rtAccelerated());
+        if (!f.isFile()) Options.applyProfile(Options.DEFAULT_PROFILE, platform.rtAccelerated());
         for (Options.Opt o : Options.all()) {
             String v = p.getProperty(o.key);
             if (v != null) o.parse(v);
         }
-        Native.LOG.info("metal189: Ctrl+left click is a {} click", ctrlClickRightClick ? "right" : "left");
         applyInput();
     }
 
@@ -179,7 +184,7 @@ public final class Config {
             out = new FileOutputStream(f);
             p.store(out, "metal189 rendering settings");
         } catch (IOException e) {
-            Native.LOG.warn("metal189: cannot write {}: {}", f, e.toString());
+            platform.log(true, "metal189: cannot write " + f + ": " + e);
         } finally {
             if (out != null) try { out.close(); } catch (IOException ignored) {}
         }
@@ -196,10 +201,7 @@ public final class Config {
     }
 
     /** Input options live in the platform layer and apply in both renderers. */
-    public static void applyInput() {
-        Native.setOption(5, ctrlClickRightClick ? 1 : 0);
-        metal189.terrain.Limits.apply();
-    }
+    public static void applyInput() { platform.applyInput(); }
 
     /** The allowed value closest to v. */
     public static int pick(int v, int[] allowed) {

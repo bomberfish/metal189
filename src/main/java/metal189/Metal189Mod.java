@@ -16,7 +16,9 @@ public class Metal189Mod {
             return;
         }
         if (metal189.core.Settings.DISABLED) return;
+        Config.platform = new metal189.config.Platform189();
         Config.load();
+        metal189.engine.Native.LOG.info("metal189: Ctrl+left click is a {} click", Config.ctrlClickRightClick ? "right" : "left");
         ClientEvents events = new ClientEvents();
         MinecraftForge.EVENT_BUS.register(events);
         FMLCommonHandler.instance().bus().register(events);
