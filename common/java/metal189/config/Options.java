@@ -316,6 +316,7 @@ public final class Options {
         toggle("style", "pixelLighting", S);
         toggle("input", "ctrlClickRightClick", 0);
         toggle("detail", "retina", 0);
+        toggle("detail", "overlapFrames", S);
         numbers("detail", "maxRenderDistance", 0, " chunks", 32, 48, 64);
         toggle("detail", "smartLeaves", 0);
         numbers("detail", "leavesDetailDistance", 0, " chunks", 0, 4, 6, 8, 12, 16, 24, 32);

@@ -57,6 +57,7 @@ public final class Pipeline {
         rtWasOn = rtOn;
         Natives.setTuning(Tuning.values());
         Natives.setFeatures(features);
+        Natives.setPipelined(Config.overlapFrames);
         Natives.setEnabled(want);
         if (want != advanced) Metal189.LOG.info("metal189: advanced pipeline {}", want ? "on" : "off");
         advanced = want;

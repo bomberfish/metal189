@@ -1,0 +1,33 @@
+# GL must never read a world surface before the engine finished it. With METAL189_DEBUG_RACE=1
+# the surface the engine draws starts each frame magenta, so a frame GL composited too early shows
+# magenta. Large window (GPU-heavy), the camera turning every frame, Overlap Frames on, then off,
+# then on again (slots freed and made again).
+sleep 2
+window 3130 1310
+config shaders true
+config overlapFrames true
+world race 1234567 default
+waitWorld
+fly
+cmd /gamerule doDaylightCycle false
+cmd /gamerule doMobSpawning false
+cmd /weather clear
+cmd /time set 6000
+cmd /tp @p 0 100 0 -45 20
+hud off
+sleep 20
+move 0 0 0 2 0 600
+sleep 1
+capture A
+sleep 1
+capture B
+sleep 1
+capture C
+config overlapFrames false
+sleep 1
+capture D
+config overlapFrames true
+sleep 1
+capture E
+fps 3
+quit

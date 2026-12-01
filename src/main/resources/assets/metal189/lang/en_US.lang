@@ -313,4 +313,6 @@ metal189.opt.colorGrade.2=Soft
 metal189.opt.pixelLighting=Pixel-Locked Lighting
 metal189.opt.pixelLighting.desc=Shadows, cloud shadows, smooth lighting and ambient occlusion change in whole texture pixels (1/16 of a block) instead of smoothly, so lighting matches the blocky textures.
 metal189.opt.retina=Retina Resolution
+metal189.opt.overlapFrames=Overlap Frames
+metal189.opt.overlapFrames.desc=Faster, especially at high resolutions: the GPU draws the world while Minecraft draws the rest of the frame, instead of Minecraft waiting for it. The world then shows one frame late, so while you turn, the terrain trails your hand and mobs slightly. Off: every frame matches exactly.
 metal189.opt.retina.desc=Render at the display's full pixel density. Off, the game renders at half the width and height on a Retina display (a quarter of the pixels) and macOS scales it up: much faster, slightly softer. Applies after a restart. For the world alone, MetalFX Render Scale lowers it further.

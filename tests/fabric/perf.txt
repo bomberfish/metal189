@@ -1,0 +1,14 @@
+# Frame rate in a default world at noon, for comparison with the 1.21.1 port (tests/mc1211/perf.txt)
+sleep 2
+config shaders true
+world perf 1234567 default
+waitWorld
+fly
+cmd /gamerule advance_time false
+cmd /gamerule spawn_mobs false
+cmd /weather clear
+cmd /time set 6000
+cmd /tp @p 0 100 0 -45 20
+sleep 25
+fps 10
+quit

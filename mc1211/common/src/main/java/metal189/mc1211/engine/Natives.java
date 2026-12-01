@@ -14,6 +14,8 @@ public final class Natives {
     public static native boolean rtSupported();
     public static native boolean rtAccelerated();
     public static native void setEnabled(boolean on);
+    /** Overlap Frames: the world drawn while GL composites the previous one (one frame late). */
+    public static native void setPipelined(boolean on);
     public static native void setFeatures(int features);
     public static native void setParam(int key, int value);
     public static native void setTuning(float[] values);

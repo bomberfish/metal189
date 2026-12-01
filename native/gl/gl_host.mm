@@ -22,6 +22,7 @@
 #import <OpenGL/gl3.h>
 #include <jni.h>
 #include <vector>
+#include <atomic>
 
 #define JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_metal189_mc1211_engine_Natives_##name
 
@@ -33,14 +34,27 @@ bool g_ok = false;
 id<MTLDevice> g_device = nil;
 
 // ---- the shared surfaces ----
-struct Shared {
-    int w = 0, h = 0;
+// One set of surfaces (colour, depth) per slot. Waiting for the GPU, only slot 0 is used: the
+// engine draws it, the CPU waits until it is finished, GL composites it. Overlap Frames
+// (g_pipelined) cycles three: the engine draws one while GL composites the one finished the frame
+// before (so the world shows one frame late), and the third was composited two frames ago (its GL
+// fence is waited for before the engine draws it again).
+constexpr int kSlots = 3;
+struct Slot {
     IOSurfaceRef colorSurf = nullptr, depthSurf = nullptr;
     id<MTLTexture> color = nil, depthOut = nil;   // Metal views of the surfaces
-    id<MTLTexture> depth = nil;                   // the engine's depth attachment
     GLuint glColor = 0, glDepth = 0;              // GL rectangle textures on the surfaces
+    GLsync readDone = nullptr;                    // GL finished compositing it
+};
+struct Shared {
+    int w = 0, h = 0;
+    Slot slot[kSlots];
+    id<MTLTexture> depth = nil;                   // the engine's depth attachment
     CGLContextObj glCtx = nullptr;
 } g_s;
+bool g_pipelined = false;   // Overlap Frames (setPipelined)
+int g_lastWritten = -1;     // the slot of the last frame the engine drew (-1: none to show)
+int g_show = -1;            // the slot composite shows this frame
 
 id<MTLRenderPipelineState> g_depthCopy = nil;     // engine depth -> R32F surface
 
@@ -67,41 +81,92 @@ IOSurfaceRef makeSurface(int w, int h, int bpe, uint32_t format) {
     return IOSurfaceCreate((__bridge CFDictionaryRef)p);
 }
 
+// (GL objects of the current context only: render thread)
 void releaseGl() {
-    if (g_s.glColor || g_s.glDepth) {
-        GLuint t[2] = {g_s.glColor, g_s.glDepth};
-        glDeleteTextures(2, t);
+    for (Slot& sl : g_s.slot) {
+        if (sl.glColor || sl.glDepth) {
+            GLuint t[2] = {sl.glColor, sl.glDepth};
+            glDeleteTextures(2, t);
+        }
+        if (sl.readDone) glDeleteSync(sl.readDone);
+        sl.glColor = sl.glDepth = 0;
+        sl.readDone = nullptr;
     }
-    g_s.glColor = g_s.glDepth = 0;
+}
+
+// The engine's frames on the GPU (its per-frame resources allow kFramesInFlight).
+constexpr int kWorldInFlight = 2;
+dispatch_semaphore_t g_inflight = dispatch_semaphore_create(kWorldInFlight);
+M4Cmd* g_prevCmd = nil;   // the last world frame committed
+
+// Every frame the engine committed has finished on the GPU.
+void drainGpu() {
+    for (int i = 0; i < kWorldInFlight; i++) dispatch_semaphore_wait(g_inflight, DISPATCH_TIME_FOREVER);
+    for (int i = 0; i < kWorldInFlight; i++) dispatch_semaphore_signal(g_inflight);
+}
+
+bool makeSlot(Slot& sl, int w, int h) {
+    sl.colorSurf = makeSurface(w, h, 4, 'BGRA');
+    sl.depthSurf = makeSurface(w, h, 4, 0);
+    if (!sl.colorSurf || !sl.depthSurf) return false;
+    MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:NO];
+    d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    d.storageMode = MTLStorageModeShared;
+    sl.color = [g_device newTextureWithDescriptor:d iosurface:sl.colorSurf plane:0];   // GL reads it as BGRA: swizzled there
+    d.pixelFormat = MTLPixelFormatR32Float;
+    sl.depthOut = [g_device newTextureWithDescriptor:d iosurface:sl.depthSurf plane:0];
+    sl.color.label = @"world (shared with GL)";
+    sl.depthOut.label = @"world depth (shared with GL)";
+    return sl.color && sl.depthOut;
+}
+
+void freeSlot(Slot& sl) {
+    sl.color = sl.depthOut = nil;
+    if (sl.colorSurf) CFRelease(sl.colorSurf);
+    if (sl.depthSurf) CFRelease(sl.depthSurf);
+    sl.colorSurf = sl.depthSurf = nullptr;
 }
 
 // (Re)creates the surfaces at the framebuffer's size. GL texture names are made on the render
 // thread with Minecraft's context current (in composite).
+// (render thread: a resize also releases the slots' GL textures, made again in composite)
 bool ensureShared(int w, int h) {
-    if (g_s.w == w && g_s.h == h && g_s.color) return true;
-    g_s.color = g_s.depthOut = g_s.depth = nil;
-    if (g_s.colorSurf) CFRelease(g_s.colorSurf);
-    if (g_s.depthSurf) CFRelease(g_s.depthSurf);
-    releaseGl();
-    g_s.w = w;
-    g_s.h = h;
-    g_s.colorSurf = makeSurface(w, h, 4, 'BGRA');
-    g_s.depthSurf = makeSurface(w, h, 4, 0);
-    if (!g_s.colorSurf || !g_s.depthSurf) return false;
-    MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:NO];
-    d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-    d.storageMode = MTLStorageModeShared;
-    g_s.color = [g_device newTextureWithDescriptor:d iosurface:g_s.colorSurf plane:0];   // GL reads it as BGRA: swizzled there
-    d.pixelFormat = MTLPixelFormatR32Float;
-    g_s.depthOut = [g_device newTextureWithDescriptor:d iosurface:g_s.depthSurf plane:0];
-    MTLTextureDescriptor* dd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float width:w height:h mipmapped:NO];
-    dd.storageMode = MTLStorageModePrivate;
-    dd.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-    g_s.depth = [g_device newTextureWithDescriptor:dd];
-    g_s.color.label = @"world (shared with GL)";
-    g_s.depthOut.label = @"world depth (shared with GL)";
-    g_s.depth.label = @"engine depth";
-    return g_s.color && g_s.depthOut && g_s.depth;
+    int slots = g_pipelined ? kSlots : 1;
+    bool sized = g_s.w == w && g_s.h == h && g_s.depth;
+    if (sized && g_s.slot[slots - 1].color) return true;
+    if (!sized) {
+        drainGpu();   // nothing on the GPU uses the old surfaces
+        releaseGl();
+        for (Slot& sl : g_s.slot) freeSlot(sl);
+        g_s.depth = nil;
+        g_s.w = w;
+        g_s.h = h;
+        g_lastWritten = -1;
+        MTLTextureDescriptor* dd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float width:w height:h mipmapped:NO];
+        dd.storageMode = MTLStorageModePrivate;
+        dd.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        g_s.depth = [g_device newTextureWithDescriptor:dd];
+        g_s.depth.label = @"engine depth";
+        if (!g_s.depth) return false;
+    }
+    if (!g_pipelined && g_s.slot[1].color) {   // Overlap Frames turned off: the other slots go
+        drainGpu();
+        for (int i = 1; i < kSlots; i++) {
+            Slot& sl = g_s.slot[i];
+            if (sl.glColor && g_s.glCtx == CGLGetCurrentContext()) {
+                GLuint t[2] = {sl.glColor, sl.glDepth};
+                glDeleteTextures(2, t);
+                if (sl.readDone) glDeleteSync(sl.readDone);
+            }
+            sl.glColor = sl.glDepth = 0;
+            sl.readDone = nullptr;
+            freeSlot(sl);
+        }
+        if (g_lastWritten > 0) g_lastWritten = -1;
+    }
+    for (int i = 0; i < slots; i++)
+        if (!g_s.slot[i].color && !makeSlot(g_s.slot[i], w, h)) return false;
+    return true;
 }
 
 bool initCopy() {
@@ -195,41 +260,47 @@ bool initGl() {
     return true;
 }
 
-// GL rectangle textures on the surfaces (again after a resize or a new context).
-bool bindSurfaces() {
+// GL rectangle textures on a slot's surfaces (again after a resize or a new context).
+bool bindSurfaces(Slot& sl) {
     CGLContextObj ctx = CGLGetCurrentContext();
     if (!ctx) return false;
     if (ctx != g_s.glCtx) {
         g_s.glCtx = ctx;
-        g_s.glColor = g_s.glDepth = 0;   // names of another context
+        for (Slot& o : g_s.slot) {   // names of another context
+            o.glColor = o.glDepth = 0;
+            o.readDone = nullptr;
+        }
         g_prog = 0;
         g_vao = 0;
     }
-    if (g_s.glColor) return true;
+    if (sl.glColor) return true;
     GLint prevRect = 0;
     glGetIntegerv(GL_TEXTURE_BINDING_RECTANGLE, &prevRect);
     GLuint t[2];
     glGenTextures(2, t);
-    g_s.glColor = t[0];
-    g_s.glDepth = t[1];
-    glBindTexture(GL_TEXTURE_RECTANGLE, g_s.glColor);
-    CGLError e1 = CGLTexImageIOSurface2D(ctx, GL_TEXTURE_RECTANGLE, GL_RGBA, g_s.w, g_s.h, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, g_s.colorSurf, 0);
+    sl.glColor = t[0];
+    sl.glDepth = t[1];
+    glBindTexture(GL_TEXTURE_RECTANGLE, sl.glColor);
+    CGLError e1 = CGLTexImageIOSurface2D(ctx, GL_TEXTURE_RECTANGLE, GL_RGBA, g_s.w, g_s.h, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, sl.colorSurf, 0);
     glTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glBindTexture(GL_TEXTURE_RECTANGLE, g_s.glDepth);
-    CGLError e2 = CGLTexImageIOSurface2D(ctx, GL_TEXTURE_RECTANGLE, GL_R32F, g_s.w, g_s.h, GL_RED, GL_FLOAT, g_s.depthSurf, 0);
+    glBindTexture(GL_TEXTURE_RECTANGLE, sl.glDepth);
+    CGLError e2 = CGLTexImageIOSurface2D(ctx, GL_TEXTURE_RECTANGLE, GL_R32F, g_s.w, g_s.h, GL_RED, GL_FLOAT, sl.depthSurf, 0);
     glTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glBindTexture(GL_TEXTURE_RECTANGLE, (GLuint)prevRect);
     if (e1 != kCGLNoError || e2 != kCGLNoError) {
         log("IOSurface textures: colour %d, depth %d", (int)e1, (int)e2);
-        releaseGl();
+        GLuint d[2] = {sl.glColor, sl.glDepth};
+        glDeleteTextures(2, d);
+        sl.glColor = sl.glDepth = 0;
         return false;
     }
     return true;
 }
 
 bool g_rendered = false;   // this frame's world is in the surfaces
+std::atomic<double> g_gpuMsAsync{0.0};   // the last finished world frame's GPU time
 double g_gpuMs = 0, g_encodeMs = 0, g_waitMs = 0;   // the last world frame: GPU time, CPU encoding, CPU waiting for the GPU
 
 // ---- moving geometry from Java (Create's Flywheel instances): drawn by the engine like entities ----
@@ -339,6 +410,9 @@ JNI(void, writeTexture)(JNIEnv*, jclass, jint texId, jint level, jint x, jint y,
                 withBytes:(const void*)pixels bytesPerRow:(NSUInteger)rowBytes];
 }
 
+// Overlap Frames: the world drawn while GL composites the previous one (one frame late)
+JNI(void, setPipelined)(JNIEnv*, jclass, jboolean on) { g_pipelined = on; }
+
 JNI(void, setPbr)(JNIEnv*, jclass, jint normalTex, jint specularTex) { advancedSetPbr(normalTex, specularTex); }
 
 // This frame's moving geometry (Create's Flywheel instances), camera-relative quads in the 32-byte
@@ -399,9 +473,15 @@ JNI(void, setGeometry)(JNIEnv* env, jclass, jlong data, jlong bytes, jintArray d
 JNI(jboolean, render)(JNIEnv* env, jclass, jobject envBuf, jintArray idsArr, jfloatArray offsArr, jint count, jint atlas,
                       jintArray samplersArr, jfloatArray fogArr, jint w, jint h) {
     g_rendered = false;
-    if (!g_ok || !advancedEnabled() || w <= 0 || h <= 0) return JNI_FALSE;
+    if (!g_ok || !advancedEnabled() || w <= 0 || h <= 0) {
+        g_lastWritten = -1;   // (when it draws again, nothing old is shown)
+        return JNI_FALSE;
+    }
     @autoreleasepool {
-        if (!ensureShared(w, h)) return JNI_FALSE;
+        if (!ensureShared(w, h)) {
+            g_lastWritten = -1;
+            return JNI_FALSE;
+        }
         std::vector<int32_t> ids((size_t)std::max(count, 0));
         std::vector<float> offs((size_t)std::max(count, 0) * 3);
         if (count > 0) {
@@ -413,11 +493,42 @@ JNI(jboolean, render)(JNIEnv* env, jclass, jobject envBuf, jintArray idsArr, jfl
         float fog[6];
         env->GetFloatArrayRegion(fogArr, 0, 6, fog);
 
+        // Overlap Frames, with a finished frame to show: the engine draws the next slot while GL
+        // composites the last one. Otherwise slot 0 (or the first frame), waited for below.
+        bool overlap = g_pipelined && g_lastWritten >= 0;
+        int write = g_pipelined ? (g_lastWritten + 1) % kSlots : 0;
+        Slot& ws = g_s.slot[write];
+        double tw = CACurrentMediaTime();
+        dispatch_semaphore_wait(g_inflight, DISPATCH_TIME_FOREVER);   // per-frame engine resources free
+        if (ws.readDone) {   // GL finished compositing this slot (two frames ago: normally long done)
+            glClientWaitSync(ws.readDone, GL_SYNC_FLUSH_COMMANDS_BIT, 1000000000ull);
+            glDeleteSync(ws.readDone);
+            ws.readDone = nullptr;
+        }
         double t0 = CACurrentMediaTime();
+        double slotWait = (t0 - tw) * 1000.0;
         engineHostedFrame();
         M4Cmd* cmd = [m4::mainQueue() commandBuffer];
         cmd.label = @"metal189 world";
         encodePendingResourceWork(cmd);
+        // METAL189_DEBUG_RACE=1: the surface starts each frame magenta, so GL reading it before
+        // the engine finished writing it shows on screen (tests of the GL/Metal ordering)
+        static int race = -1;
+        if (race < 0) {
+            const char* e = getenv("METAL189_DEBUG_RACE");
+            race = e && *e == '1';
+            if (race) log("debug: world surface cleared to magenta each frame");
+        }
+        if (race) {
+            MTLRenderPassDescriptor* rc = [MTLRenderPassDescriptor renderPassDescriptor];
+            rc.colorAttachments[0].texture = ws.color;
+            rc.colorAttachments[0].loadAction = MTLLoadActionClear;
+            rc.colorAttachments[0].clearColor = MTLClearColorMake(1, 0, 1, 1);
+            rc.colorAttachments[0].storeAction = MTLStoreActionStore;
+            M4Render* ce = [cmd renderCommandEncoderWithDescriptor:rc];
+            ce.label = @"debug: magenta";
+            [ce endEncoding];
+        }
 
         AdvWorld wd;
         memcpy(&wd.env, env->GetDirectBufferAddress(envBuf), sizeof(EnvCmd));
@@ -451,10 +562,10 @@ JNI(jboolean, render)(JNIEnv* env, jclass, jobject envBuf, jintArray idsArr, jfl
         }
         g_geometry.clear();
 
-        advancedRender(cmd, wd, g_s.color, g_s.depth);
+        advancedRender(cmd, wd, ws.color, g_s.depth);
 
         MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
-        rp.colorAttachments[0].texture = g_s.depthOut;
+        rp.colorAttachments[0].texture = ws.depthOut;
         rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
         rp.colorAttachments[0].storeAction = MTLStoreActionStore;
         M4Render* e = [cmd renderCommandEncoderWithDescriptor:rp];
@@ -465,16 +576,25 @@ JNI(jboolean, render)(JNIEnv* env, jclass, jobject envBuf, jintArray idsArr, jfl
         [e endEncoding];
 
         double t1 = CACurrentMediaTime();
+        dispatch_semaphore_t sem = g_inflight;
+        [cmd addCompletedHandler:^(M4Cmd* b) {
+            if (b.status == MTLCommandBufferStatusError) log("world frame failed: %s", b.error.localizedDescription.UTF8String);
+            g_gpuMsAsync.store(b.GPUEndTime > b.GPUStartTime ? (b.GPUEndTime - b.GPUStartTime) * 1000.0 : 0.0);
+            dispatch_semaphore_signal(sem);
+        }];
         [cmd commit];
-        [cmd waitUntilCompleted];   // GL reads the surfaces next
+        // GL cannot wait for Metal 4 work on the GPU (it reads surfaces as they are): it composites
+        // only a slot the CPU saw finish. Overlapping, that is the previous frame's: this one was
+        // encoded and queued while that one ran, and is waited for only now.
+        if (overlap && g_prevCmd) [g_prevCmd waitUntilCompleted];
+        else [cmd waitUntilCompleted];
+        g_prevCmd = cmd;
+        g_show = overlap ? g_lastWritten : write;
+        g_lastWritten = write;
         double t2 = CACurrentMediaTime();
         g_encodeMs = (t1 - t0) * 1000.0;
-        g_waitMs = (t2 - t1) * 1000.0;
-        g_gpuMs = cmd.GPUEndTime > cmd.GPUStartTime ? (cmd.GPUEndTime - cmd.GPUStartTime) * 1000.0 : 0.0;
-        if (cmd.status == MTLCommandBufferStatusError) {
-            log("world frame failed: %s", cmd.error.localizedDescription.UTF8String);
-            return JNI_FALSE;
-        }
+        g_waitMs = slotWait + (t2 - t1) * 1000.0;
+        g_gpuMs = g_gpuMsAsync.load();   // the last finished frame's
         g_rendered = true;
         return JNI_TRUE;
     }
@@ -485,7 +605,9 @@ JNI(jboolean, render)(JNIEnv* env, jclass, jobject envBuf, jintArray idsArr, jfl
 JNI(jboolean, composite)(JNIEnv*, jclass) {
     if (!g_rendered) return JNI_FALSE;
     @autoreleasepool {
-        if (!bindSurfaces() || !initGl()) return JNI_FALSE;
+        if (g_show < 0) return JNI_FALSE;
+        Slot& sl = g_s.slot[g_show];
+        if (!bindSurfaces(sl) || !initGl()) return JNI_FALSE;
         GLint prog, vao, active, rect0, rect1, depthFunc, viewport[4];
         GLboolean depthTest, depthMask, blend, cull, scissor, colorMask[4], stencil;
         glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
@@ -516,14 +638,16 @@ JNI(jboolean, composite)(JNIEnv*, jclass) {
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         glUseProgram(g_prog);
         glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_RECTANGLE, g_s.glColor);
+        glBindTexture(GL_TEXTURE_RECTANGLE, sl.glColor);
         glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_RECTANGLE, g_s.glDepth);
+        glBindTexture(GL_TEXTURE_RECTANGLE, sl.glDepth);
         glUniform1i(g_uColor, 0);
         glUniform1i(g_uDepth, 1);
         glUniform1f(g_uHeight, (float)g_s.h);
         glBindVertexArray(g_vao);
         glDrawArrays(GL_TRIANGLES, 0, 3);
+        if (sl.readDone) glDeleteSync(sl.readDone);
+        sl.readDone = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);   // the engine may draw this slot again after it
 
         glBindVertexArray((GLuint)vao);
         glBindTexture(GL_TEXTURE_RECTANGLE, (GLuint)rect1);
