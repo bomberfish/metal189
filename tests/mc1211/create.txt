@@ -1,0 +1,35 @@
+# The Create Tech pack (Sodium, Create/Flywheel, ImmediatelyFast, ...): a creative motor turning
+# shafts and cogwheels (Flywheel instances) on the engine's terrain, with and without shaders
+sleep 2
+config shaders true
+world create 42 flat
+waitWorld
+fly
+cmd /gamerule doDaylightCycle false
+cmd /gamerule doMobSpawning false
+cmd /weather clear
+cmd /time set 4000
+cmd /fill -2 -61 -2 14 -61 10 minecraft:stone
+cmd /fill 8 -61 6 12 -61 9 minecraft:water
+cmd /setblock 2 -60 4 create:creative_motor[facing=east]
+cmd /fill 3 -60 4 5 -60 4 create:shaft[axis=x]
+cmd /setblock 6 -60 4 create:large_cogwheel[axis=x]
+cmd /setblock 7 -59 4 create:cogwheel[axis=x]
+cmd /fill 8 -59 4 10 -59 4 create:shaft[axis=x]
+cmd /setblock 11 -59 4 create:andesite_casing
+cmd /tp @p 6 -57 -3 0 25
+hud off
+sleep 12
+capture on
+sleep 1
+capture on2
+fps 5
+screen main
+sleep 1
+capture menu
+screen close
+config shaders false
+sleep 3
+capture off
+fps 5
+quit

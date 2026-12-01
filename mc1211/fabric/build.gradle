@@ -20,7 +20,6 @@ processResources {
 }
 
 loom {
-	mixin { defaultRefmapName = "metal189.refmap.json" }
 	runs {
 		client {
 			runDir "run"
