@@ -1,0 +1,13 @@
+# The Input page (trackpad and mouse filter, 1.21.1): it opens, and the filter starts
+sleep 2
+config shaders true
+world input 42 flat
+waitWorld
+fly
+sleep 5
+screen input
+sleep 2
+capture page
+screen close
+sleep 1
+quit

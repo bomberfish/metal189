@@ -39,3 +39,11 @@ processResources {
 	inputs.property "version", version
 	filesMatching("META-INF/neoforge.mods.toml") { expand "version": version }
 }
+
+// tests: the client opens on another display and never takes focus (tools/testwindow)
+if (project.hasProperty("m189inject")) {
+	tasks.withType(JavaExec).configureEach {
+		environment "DYLD_INSERT_LIBRARIES", project.property("m189inject").toString()
+		environment "METAL189_TEST_SCREEN", project.findProperty("m189screen")?.toString() ?: ""
+	}
+}

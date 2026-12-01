@@ -56,7 +56,7 @@ public final class Capture {
     private static final Map<Mesh, Quads> MESHES = new WeakHashMap<>();
     private static final Set<Class<?>> WARNED = new HashSet<>();
     private static final Map<Class<?>, Kind> KINDS = new HashMap<>();
-    private static final java.util.List<String> IGNORED = java.util.List.of(System.getProperty("metal189.flywheelIgnore", "").split(","));
+    private static final java.util.List<String> IGNORED = java.util.List.of(System.getProperty("metal189.flywheelIgnore", "").split("[,+]"));
     // Flywheel lights contraptions (and other unlit meshes) from its own copy of the level's light,
     // in its shaders; here the level is asked instead, once per block per frame
     private static final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap LIGHT = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
@@ -175,7 +175,7 @@ public final class Capture {
                     : instance instanceof PosedInstance ? Kind.POSED
                     : instance instanceof OrientedInstance ? Kind.ORIENTED : null;
             };
-            // -Dmetal189.flywheelIgnore=ROTATING,...: leave kinds to Flywheel (tests of the fallback)
+            // -Dmetal189.flywheelIgnore=ROTATING+POSED...: leave kinds to Flywheel (tests of the fallback)
             if (kind != null && IGNORED.contains(kind.name())) kind = null;
             if (kind == null && WARNED.add(k)) Metal189.LOG.warn("metal189: Flywheel instance type {} is drawn by Flywheel, not the engine", name);
             return kind;

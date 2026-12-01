@@ -31,5 +31,11 @@ public final class Platform189 implements Config.Platform {
 
     /** 1.8.9 renders at 1x unless -Dmetal189.retina is given (the window exists before the settings load). */
     @Override
-    public boolean supports(String key) { return !"retina".equals(key) && !"pbrEmissiveLight".equals(key) && !"overlapFrames".equals(key); }   // (emissive light: Fabric only so far)
+    public boolean supports(String key) {
+        return !"retina".equals(key) && !"pbrEmissiveLight".equals(key) && !"overlapFrames".equals(key) && !POINTER.contains(key);
+    }
+
+    /** The trackpad and mouse filter (1.21.1 only so far). */
+    private static final java.util.Set<String> POINTER = java.util.Set.of("trackpadAim", "mouseGrace", "trackpadSensitivity",
+        "mouseSensitivity", "palmRejection", "palmSize", "trackpadSettle", "trackpadOneContact", "trackpadJumpLimit");   // (emissive light: Fabric only so far)
 }

@@ -16,6 +16,12 @@ public final class Natives {
     public static native void setEnabled(boolean on);
     /** Overlap Frames: the world drawn while GL composites the previous one (one frame late). */
     public static native void setPipelined(boolean on);
+    /** The trackpad and mouse filter's settings (pointer.mm: trackpad aiming, mouse grace ms, trackpad %, mouse %, palm rejection, palm size, settle ms, one contact, jump limit). */
+    public static native void pointerConfigure(int[] values);
+    /** Whether the game has the pointer this frame (in game, not in a menu): the filter acts only then. */
+    public static native void pointerGrabbed(boolean grabbed);
+    /** {contacts touching, largest contact now, largest since the last call, trackpad movements ignored} */
+    public static native void pointerStatus(float[] out);
     public static native void setFeatures(int features);
     public static native void setParam(int key, int value);
     public static native void setTuning(float[] values);

@@ -1,0 +1,51 @@
+# Block entities (chests: Flywheel instances in the Create pack, drawn by the engine) must stay on
+# their blocks while the camera moves. A chest on a stone pillar, the camera gliding sideways fast
+# (0.2 blocks a frame) and turning: any lag shows as the chest off the pillar's top. Overlap
+# Frames off, then on.
+sleep 2
+config shaders true
+config overlapFrames false
+world chests 42 flat
+waitWorld
+fly
+cmd /gamerule doDaylightCycle false
+cmd /gamerule doMobSpawning false
+cmd /weather clear
+cmd /time set 4000
+cmd /fill -4 -61 -4 8 -61 8 minecraft:stone
+cmd /fill 2 -60 3 2 -59 3 minecraft:stone
+cmd /setblock 2 -58 3 minecraft:chest[facing=north]
+cmd /fill 4 -60 3 4 -59 3 minecraft:stone
+cmd /setblock 4 -58 3 minecraft:barrel[facing=north]
+cmd /tp @p 3.5 -57.5 -1 0 25
+hud off
+sleep 10
+capture still
+move 0.2 0 0 0 0 20
+sleep 0.15
+capture glide
+sleep 1
+cmd /tp @p 3.5 -57.5 -1 0 25
+sleep 1
+move 0 0 0 1.5 0 20
+sleep 0.15
+capture turn
+sleep 1
+cmd /tp @p 3.5 -57.5 -1 0 25
+sleep 1
+config overlapFrames true
+sleep 2
+capture still-ov
+move 0.2 0 0 0 0 20
+sleep 0.15
+capture glide-ov
+sleep 1
+cmd /tp @p 3.5 -57.5 -1 0 25
+sleep 1
+move 0 0 0 1.5 0 20
+sleep 0.15
+capture turn-ov
+sleep 1
+cmd /tp @p 3.5 -57.5 -1 0 25
+sleep 1
+quit

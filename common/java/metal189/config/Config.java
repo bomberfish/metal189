@@ -140,7 +140,17 @@ public final class Config {
     public static boolean pbrEmissiveLight = true;   // emissive textures give block light (ray-traced and coloured)
     public static int upscaling = 0;              // MetalFX: 0 off, 1 spatial, 2 temporal, 3 denoised (macOS 26)
     public static boolean retina = false;        // the window at the display's full pixel density (Fabric; on restart)
-    public static boolean overlapFrames = false;  // 1.21.1: the world drawn while the last one is shown (one frame late)
+    public static boolean overlapFrames = false;
+    // input while in game (1.21.1): trackpad and mouse, told apart per movement
+    public static int trackpadAim = 0;              // 0 on, 1 off while a mouse is in use, 2 off
+    public static int mouseGrace = 15;              // tenths of a second: a mouse moved this recently is "in use"
+    public static int trackpadSensitivity = 100;    // percent of Minecraft's sensitivity
+    public static int mouseSensitivity = 100;
+    public static boolean palmRejection = true;     // trackpad movement ignored while a palm-sized contact touches
+    public static int palmSize = 22;                // contact size (major axis) from which a contact is a palm
+    public static int trackpadSettle = 50;          // ms of trackpad movement ignored after a contact lands or lifts
+    public static boolean trackpadOneContact = false;   // trackpad movement ignored while two or more contacts touch
+    public static int trackpadJumpLimit = 0;        // points per movement above which trackpad movement is ignored (0 off)  // 1.21.1: the world drawn while the last one is shown (one frame late)
     public static int renderScale = 67;           // percent of the output resolution the scene renders at
     public static boolean frameInterpolation = false;   // MetalFX frame interpolation (macOS 26)
     public static int reflections = 2;            // 0 off, 1 screen-space, 2 world-space (ray-traced: RT page)

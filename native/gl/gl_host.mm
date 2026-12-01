@@ -410,6 +410,23 @@ JNI(void, writeTexture)(JNIEnv*, jclass, jint texId, jint level, jint x, jint y,
                 withBytes:(const void*)pixels bytesPerRow:(NSUInteger)rowBytes];
 }
 
+// ---- the trackpad and mouse filter (src/pointer.mm) ----
+extern "C" void m189PointerConfigure(const int32_t* v, int n);
+extern "C" void m189PointerGrabbed(bool grabbed);
+extern "C" void m189PointerStatus(float* out);
+JNI(void, pointerConfigure)(JNIEnv* env, jclass, jintArray a) {
+    jint n = env->GetArrayLength(a);
+    std::vector<jint> v((size_t)n);
+    env->GetIntArrayRegion(a, 0, n, v.data());
+    m189PointerConfigure(v.data(), n);
+}
+JNI(void, pointerGrabbed)(JNIEnv*, jclass, jboolean g) { m189PointerGrabbed(g); }
+JNI(void, pointerStatus)(JNIEnv* env, jclass, jfloatArray out) {
+    float v[4];
+    m189PointerStatus(v);
+    env->SetFloatArrayRegion(out, 0, 4, v);
+}
+
 // Overlap Frames: the world drawn while GL composites the previous one (one frame late)
 JNI(void, setPipelined)(JNIEnv*, jclass, jboolean on) { g_pipelined = on; }
 

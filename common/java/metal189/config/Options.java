@@ -315,6 +315,15 @@ public final class Options {
         named("style", "colorGrade", S, 3);
         toggle("style", "pixelLighting", S);
         toggle("input", "ctrlClickRightClick", 0);
+        named("input", "trackpadAim", 0, 3);
+        slider("input", "trackpadSensitivity", 0, 10, 300, 5, "%");
+        slider("input", "mouseSensitivity", 0, 10, 300, 5, "%");
+        toggle("input", "palmRejection", 0);
+        slider("input", "palmSize", 0, 6, 60, 1, "");
+        slider("input", "trackpadSettle", 0, 0, 300, 10, " ms");
+        toggle("input", "trackpadOneContact", 0);
+        numbers("input", "trackpadJumpLimit", 0, " pt", 0, 40, 80, 160, 320);
+        slider("input", "mouseGrace", 0, 5, 50, 5, "/10 s");
         toggle("detail", "retina", 0);
         toggle("detail", "overlapFrames", S);
         numbers("detail", "maxRenderDistance", 0, " chunks", 32, 48, 64);

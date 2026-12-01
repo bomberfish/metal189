@@ -58,6 +58,8 @@ public final class Pipeline {
         Natives.setTuning(Tuning.values());
         Natives.setFeatures(features);
         Natives.setPipelined(Config.overlapFrames);
+        Natives.pointerConfigure(new int[] {Config.trackpadAim, Config.mouseGrace * 100, Config.trackpadSensitivity, Config.mouseSensitivity,
+            Config.palmRejection ? 1 : 0, Config.palmSize, Config.trackpadSettle, Config.trackpadOneContact ? 1 : 0, Config.trackpadJumpLimit});
         Natives.setEnabled(want);
         if (want != advanced) Metal189.LOG.info("metal189: advanced pipeline {}", want ? "on" : "off");
         advanced = want;

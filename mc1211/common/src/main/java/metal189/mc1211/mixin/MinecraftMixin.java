@@ -12,7 +12,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class MinecraftMixin {
     @Inject(method = "runTick", at = @At("HEAD"))
     private void metal189$frame(boolean renderLevel, CallbackInfo ci) {
-        metal189.mc1211.world.Retina.tick((Minecraft) (Object) this);
+        Minecraft mc = (Minecraft) (Object) this;
+        metal189.mc1211.world.Retina.tick(mc);
+        if (metal189.mc1211.Metal189.ok()) metal189.mc1211.engine.Natives.pointerGrabbed(mc.mouseHandler.isMouseGrabbed() && mc.screen == null);
         TestDriver.frame((Minecraft) (Object) this);
     }
 }
