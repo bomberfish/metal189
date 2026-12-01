@@ -1,0 +1,28 @@
+# The settings screens over a live world
+sleep 2
+config shaders true
+world look 1234567 default
+waitWorld
+fly
+cmd /gamerule advance_time false
+cmd /time set 6000
+cmd /tp @p 0 110 0 -45 20
+sleep 6
+capture before
+screen main
+sleep 1
+capture main
+screen lighting
+sleep 1
+capture lighting
+screen rt
+sleep 1
+capture rt
+screen water
+sleep 1
+capture water
+config shaders false
+screen main
+sleep 2
+capture main_off
+quit

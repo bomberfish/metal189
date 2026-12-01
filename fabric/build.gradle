@@ -27,7 +27,27 @@ tasks.register('buildNative', Exec) {
 	outputs.file new File(nativeOut, "metal189.metallib")
 }
 
+// The language file is shared with the 1.8.9 mod (.lang there, JSON here).
+def langJson = tasks.register('langJson') {
+	def src = file('../src/main/resources/assets/metal189/lang/en_US.lang')
+	def out = layout.buildDirectory.dir('generated/lang')
+	inputs.file src
+	outputs.dir out
+	doLast {
+		def map = new LinkedHashMap()
+		src.eachLine('UTF-8') { line ->
+			int i = line.indexOf('=')
+			if (i > 0 && !line.startsWith('#')) map[line.substring(0, i)] = line.substring(i + 1)
+		}
+		map['key.category.metal189.main'] = map['key.categories.metal189']
+		def f = out.get().file('en_us.json').asFile
+		f.parentFile.mkdirs()
+		f.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(map)), 'UTF-8')
+	}
+}
+
 processResources {
+	from(langJson) { into 'assets/metal189/lang' }
 	dependsOn 'buildNative'
 	from(nativeOut) {
 		include 'libmetal189.dylib', 'metal189.metallib'

@@ -21,7 +21,13 @@ public final class Config {
         boolean rtAccelerated();         // hardware ray tracing (profiles turn ray tracing on with it)
         void log(boolean warning, String message);
         void applyInput();               // input options changed (the 1.8.9 platform layer)
+
+        /** The option exists on this platform (the settings screens leave out the rest, and pages left empty). */
+        default boolean supports(String key) { return true; }
     }
+
+    /** The option exists on the running platform. */
+    public static boolean supports(String key) { return platform == null || platform.supports(key); }
 
     public static Platform platform;
 

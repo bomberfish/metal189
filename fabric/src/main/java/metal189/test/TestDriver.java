@@ -137,6 +137,11 @@ public final class TestDriver {
                 waitFrames = 2;
                 return false;
             }
+            case "screen" -> {   // screen PAGE (the settings page, "main" included) or screen close
+                if (a[1].equals("close")) mc.gui.setScreen(null);
+                else mc.gui.setScreen(metal189.gui.SettingsScreen.page(null, a[1]));
+                return true;
+            }
             case "config" -> {
                 metal189.config.Options.Opt o = metal189.config.Options.get(a[1]);
                 if (o == null) Mtl.LOG.warn("metal189 test: no setting {}", a[1]);

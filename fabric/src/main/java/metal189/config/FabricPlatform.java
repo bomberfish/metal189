@@ -31,4 +31,11 @@ public final class FabricPlatform implements Config.Platform {
 
     @Override
     public void applyInput() {}
+
+    /** 1.8.9-only settings: its render distance cap, leaves culling, input fixes and vanilla overlays; entities are not in the engine yet. */
+    private static final java.util.Set<String> UNSUPPORTED = java.util.Set.of("maxRenderDistance", "smartLeaves", "leavesDetailDistance",
+        "ctrlClickRightClick", "underwaterOverlay", "rtEntities", "playerShadow");
+
+    @Override
+    public boolean supports(String key) { return !UNSUPPORTED.contains(key); }
 }

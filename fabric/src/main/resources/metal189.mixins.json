@@ -4,15 +4,18 @@
   "compatibilityLevel": "JAVA_25",
   "client": [
     "BufferBuilderMixin",
+    "ClientLanguageMixin",
     "CreateWorldScreenAccessor",
     "GameRendererMixin",
     "LevelRendererMixin",
     "MinecraftMixin",
     "MouseHandlerMixin",
+    "OptionsMixin",
     "PreferredGraphicsApiMixin",
     "RenderSectionMixin",
     "SectionCompilerMixin",
-    "SkyRendererMixin"
+    "SkyRendererMixin",
+    "VideoSettingsScreenMixin"
   ],
   "injectors": {
     "defaultRequire": 1

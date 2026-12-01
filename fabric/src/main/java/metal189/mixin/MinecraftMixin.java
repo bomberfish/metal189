@@ -13,4 +13,9 @@ public class MinecraftMixin {
     private void metal189$frame(boolean advanceGameTime, CallbackInfo ci) {
         TestDriver.frame((Minecraft) (Object) this);
     }
+
+    @Inject(method = "handleKeybinds", at = @At("TAIL"))
+    private void metal189$keys(CallbackInfo ci) {
+        metal189.gui.Keys.handle((Minecraft) (Object) this);
+    }
 }

@@ -29,6 +29,8 @@ public final class Pipeline {
 
     public static boolean rtAccelerated() { return Eng.rtAccelerated(); }
 
+    public static boolean rtSupported() { return Eng.rtSupported(); }
+
     public static void toggle() {
         Config.shaders = !Config.shaders;
         Config.save();
