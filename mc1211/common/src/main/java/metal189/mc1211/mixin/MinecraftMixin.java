@@ -7,9 +7,12 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Test scripts run one step per frame. */
+/** Each frame: the Retina Resolution setting applied, test scripts run one step. */
 @Mixin(Minecraft.class)
 public class MinecraftMixin {
     @Inject(method = "runTick", at = @At("HEAD"))
-    private void metal189$frame(boolean renderLevel, CallbackInfo ci) { TestDriver.frame((Minecraft) (Object) this); }
+    private void metal189$frame(boolean renderLevel, CallbackInfo ci) {
+        metal189.mc1211.world.Retina.tick((Minecraft) (Object) this);
+        TestDriver.frame((Minecraft) (Object) this);
+    }
 }

@@ -5,7 +5,8 @@
   "compatibilityLevel": "JAVA_21",
   "client": [
     "BaseInstancerAccessor",
-    "EmbeddedEnvironmentAccessor"
+    "EmbeddedEnvironmentAccessor",
+    "InstancedDrawMixin"
   ],
   "injectors": {
     "defaultRequire": 0

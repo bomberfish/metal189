@@ -15,7 +15,10 @@
     "NativeImageAccessor",
     "SpriteContentsMixin",
     "TextureAtlasMixin",
-    "VideoSettingsScreenMixin"
+    "RenderTargetMixin",
+    "VideoSettingsScreenMixin",
+    "WindowAccessor",
+    "WindowMixin"
   ],
   "injectors": {
     "defaultRequire": 1

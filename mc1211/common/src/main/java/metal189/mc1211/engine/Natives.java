@@ -39,4 +39,6 @@ public final class Natives {
     /** Draws the rendered world (colour and depth) into the bound framebuffer. */
     public static native boolean composite();
     public static native void rtRelease();
+    /** The last world frame's timings (ms): GPU, CPU encoding, CPU waiting for the GPU. */
+    public static native void frameTimes(double[] out);
 }

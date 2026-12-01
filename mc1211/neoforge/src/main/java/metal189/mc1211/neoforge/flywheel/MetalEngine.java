@@ -12,8 +12,9 @@ import net.minecraft.core.Vec3i;
 import net.minecraft.world.level.LightLayer;
 
 /**
- * A Flywheel engine around one of Flywheel's own: everything goes to it, except drawing, which is
- * skipped on frames where the engine drew the instances itself (Capture).
+ * A Flywheel engine around one of Flywheel's own: everything goes to it. Its drawing skips each
+ * draw the engine already drew this frame (Capture.drawnByEngine, InstancedDrawMixin), so what the
+ * engine cannot draw is still drawn by Flywheel.
  */
 final class MetalEngine implements Engine {
     static volatile MetalEngine current;
@@ -43,10 +44,7 @@ final class MetalEngine implements Engine {
     public void onLightUpdate(SectionPos pos, LightLayer layer) { delegate.onLightUpdate(pos, layer); }
 
     @Override
-    public void render(RenderContext context) {
-        if (Capture.drawnThisFrame()) return;
-        delegate.render(context);
-    }
+    public void render(RenderContext context) { delegate.render(context); }
 
     @Override
     public void renderCrumbling(RenderContext context, List<CrumblingBlock> blocks) { delegate.renderCrumbling(context, blocks); }

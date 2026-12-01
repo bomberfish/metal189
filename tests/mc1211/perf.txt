@@ -1,0 +1,15 @@
+# Frame time breakdown (run with -Dmetal189.profile=true): a default world, standing, noon
+sleep 2
+window 3130 1310
+config shaders true
+world perf 1234567 default
+waitWorld
+fly
+cmd /gamerule doDaylightCycle false
+cmd /gamerule doMobSpawning false
+cmd /weather clear
+cmd /time set 6000
+cmd /tp @p 0 100 0 -45 20
+sleep 25
+fps 10
+quit

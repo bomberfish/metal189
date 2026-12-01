@@ -15,7 +15,7 @@ public final class Platform1211 implements Config.Platform {
     // the 1.8.9 mod's own (render distance and leaves limits, input, overlay), and what this port
     // does not have yet (ray-traced entities, the player's shadow, Retina Resolution)
     private static final Set<String> UNSUPPORTED = Set.of("maxRenderDistance", "smartLeaves", "leavesDetailDistance",
-        "ctrlClickRightClick", "underwaterOverlay", "playerShadow", "retina");
+        "ctrlClickRightClick", "underwaterOverlay", "playerShadow");
 
     @Override
     public File file() { return this.file; }

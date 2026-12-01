@@ -230,6 +230,7 @@ bool bindSurfaces() {
 }
 
 bool g_rendered = false;   // this frame's world is in the surfaces
+double g_gpuMs = 0, g_encodeMs = 0, g_waitMs = 0;   // the last world frame: GPU time, CPU encoding, CPU waiting for the GPU
 
 // ---- moving geometry from Java (Create's Flywheel instances): drawn by the engine like entities ----
 constexpr int kGeoFormat = 9001;   // vertex layout id: position f32x3, colour u8x4, uv f32x2, lightmap i16x2, normal i8x3
@@ -412,6 +413,7 @@ JNI(jboolean, render)(JNIEnv* env, jclass, jobject envBuf, jintArray idsArr, jfl
         float fog[6];
         env->GetFloatArrayRegion(fogArr, 0, 6, fog);
 
+        double t0 = CACurrentMediaTime();
         engineHostedFrame();
         M4Cmd* cmd = [m4::mainQueue() commandBuffer];
         cmd.label = @"metal189 world";
@@ -462,8 +464,13 @@ JNI(jboolean, render)(JNIEnv* env, jclass, jobject envBuf, jintArray idsArr, jfl
         [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [e endEncoding];
 
+        double t1 = CACurrentMediaTime();
         [cmd commit];
         [cmd waitUntilCompleted];   // GL reads the surfaces next
+        double t2 = CACurrentMediaTime();
+        g_encodeMs = (t1 - t0) * 1000.0;
+        g_waitMs = (t2 - t1) * 1000.0;
+        g_gpuMs = cmd.GPUEndTime > cmd.GPUStartTime ? (cmd.GPUEndTime - cmd.GPUStartTime) * 1000.0 : 0.0;
         if (cmd.status == MTLCommandBufferStatusError) {
             log("world frame failed: %s", cmd.error.localizedDescription.UTF8String);
             return JNI_FALSE;
@@ -535,6 +542,12 @@ JNI(jboolean, composite)(JNIEnv*, jclass) {
         (stencil ? glEnable : glDisable)(GL_STENCIL_TEST);
         return JNI_TRUE;
     }
+}
+
+// The last world frame's timings (ms): GPU, CPU encoding, CPU waiting for the GPU.
+JNI(void, frameTimes)(JNIEnv* env, jclass, jdoubleArray out) {
+    double t[3] = {g_gpuMs, g_encodeMs, g_waitMs};
+    env->SetDoubleArrayRegion(out, 0, 3, t);
 }
 
 // Frees the ray tracing scene (ray tracing switched off).

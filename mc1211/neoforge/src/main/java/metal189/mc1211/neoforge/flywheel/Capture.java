@@ -44,7 +44,7 @@ import org.lwjgl.system.MemoryUtil;
  * scrolling, scrolling-transformed and fluid ones), then by its visual embedding (a contraption's
  * pose), relative to the camera. Types it does not know are left out (and logged once).
  */
-final class Capture {
+public final class Capture {
     private Capture() {}
 
     private static final int STRIDE = 32;
@@ -56,19 +56,32 @@ final class Capture {
     private static final Map<Mesh, Quads> MESHES = new WeakHashMap<>();
     private static final Set<Class<?>> WARNED = new HashSet<>();
     private static final Map<Class<?>, Kind> KINDS = new HashMap<>();
+    private static final java.util.List<String> IGNORED = java.util.List.of(System.getProperty("metal189.flywheelIgnore", "").split(","));
     // Flywheel lights contraptions (and other unlit meshes) from its own copy of the level's light,
     // in its shaders; here the level is asked instead, once per block per frame
     private static final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap LIGHT = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
     private static final net.minecraft.core.BlockPos.MutableBlockPos POS = new net.minecraft.core.BlockPos.MutableBlockPos();
     private static int rox, roy, roz;
 
-    /** The engine drew Flywheel's instances this frame: Flywheel's own drawing is skipped. */
-    static boolean drawnThisFrame() { return lastOk && metal189.mc1211.world.WorldRender.drawn(); }
+    // the (instancer, mesh) pairs the engine drew this frame: bit i of an instancer's mask, mesh i of its model
+    private static final java.util.IdentityHashMap<Object, Long> CAPTURED = new java.util.IdentityHashMap<>();
+
+    /**
+     * Flywheel is to skip this draw (InstancedDrawMixin): the engine drew the instancer's mesh this
+     * frame. Everything else (types metal189 does not know, other meshes, translucent materials, a
+     * frame the engine did not draw) Flywheel still draws itself, with its own lighting.
+     */
+    public static boolean drawnByEngine(Object instancer, int meshIndex) {
+        if (!lastOk || !metal189.mc1211.world.WorldRender.drawn() || meshIndex < 0 || meshIndex >= 64) return false;
+        Long mask = CAPTURED.get(instancer);
+        return mask != null && (mask & (1L << meshIndex)) != 0;
+    }
 
     static void collect(Vec3 cam, float partialTick) {
         lastOk = false;
         vertices = 0;
         drawCount = 0;
+        CAPTURED.clear();
         MetalEngine me = MetalEngine.current;
         if (me == null || !(me.delegate instanceof EngineImpl impl)) {
             Natives.setGeometry(0L, 0L, draws, 0);
@@ -98,12 +111,18 @@ final class Capture {
             boolean embedded = environmentPose(key.environment(), envPose);
             AtomicBitSet deleted = acc.metal189$deleted();
             Model model = key.model();
-            for (Model.ConfiguredMesh cm : model.meshes()) {
+            java.util.List<Model.ConfiguredMesh> meshes = model.meshes();
+            long mask = 0;
+            for (int mi = 0; mi < meshes.size() && mi < 64; mi++) {
+                Model.ConfiguredMesh cm = meshes.get(mi);
+                Material mat = cm.material();
+                // translucent materials stay with Flywheel (the engine's moving geometry is opaque)
+                if (mat.transparency() != dev.engine_room.flywheel.api.material.Transparency.OPAQUE) continue;
                 Quads mesh = quads(cm.mesh());
                 if (mesh == null) continue;
-                Material mat = cm.material();
                 int tex = TextureMirror.id(mat.texture());
                 if (tex == 0) continue;
+                mask |= 1L << mi;
                 int flags = mat.cutout() != CutoutShaders.OFF ? 1 : 0;
                 int first = vertices;
                 for (int i = 0; i < list.length; i++) {
@@ -112,6 +131,7 @@ final class Capture {
                 }
                 if (vertices > first) addDraw(first, vertices - first, tex, flags);
             }
+            if (mask != 0) CAPTURED.put(e.getValue(), mask);
         }
         Natives.setGeometry(MemoryUtil.memAddress(buf), (long) vertices * STRIDE, draws, drawCount);
         lastOk = true;
@@ -155,7 +175,9 @@ final class Capture {
                     : instance instanceof PosedInstance ? Kind.POSED
                     : instance instanceof OrientedInstance ? Kind.ORIENTED : null;
             };
-            if (kind == null && WARNED.add(k)) Metal189.LOG.warn("metal189: Flywheel instance type {} is not drawn by the engine", name);
+            // -Dmetal189.flywheelIgnore=ROTATING,...: leave kinds to Flywheel (tests of the fallback)
+            if (kind != null && IGNORED.contains(kind.name())) kind = null;
+            if (kind == null && WARNED.add(k)) Metal189.LOG.warn("metal189: Flywheel instance type {} is drawn by Flywheel, not the engine", name);
             return kind;
         });
     }

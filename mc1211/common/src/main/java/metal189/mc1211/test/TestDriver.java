@@ -165,6 +165,10 @@ public final class TestDriver {
                 }
                 return true;
             }
+            case "window" -> {   // window W H: resize the window (points)
+                org.lwjgl.glfw.GLFW.glfwSetWindowSize(mc.getWindow().getWindow(), Integer.parseInt(a[1]), Integer.parseInt(a[2]));
+                return true;
+            }
             case "fly" -> {   // from now on the player keeps flying (the server's first abilities update would end it)
                 flying = true;
                 return true;

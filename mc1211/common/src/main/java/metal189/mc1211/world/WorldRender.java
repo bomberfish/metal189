@@ -72,7 +72,12 @@ public final class WorldRender {
     public static boolean drawn() { return drawn; }
 
     /** Start of LevelRenderer.renderLevel. */
-    public static void beginFrame() { drawn = false; }
+    public static void beginFrame() {
+        drawn = false;
+        frameHead = System.nanoTime();
+    }
+
+    private static long frameHead;
 
     /**
      * Just before Minecraft's terrain: renders the world and composites it into the bound
@@ -83,9 +88,12 @@ public final class WorldRender {
         drawn = false;
         if (!drawsWorld() || !camera.isInitialized()) return;
         Minecraft mc = Minecraft.getInstance();
+        long t0 = System.nanoTime();
         Materials.upload();
         Mesher.update(mc, camera.getPosition());
+        long t1 = System.nanoTime();
         Terrain.drain();
+        long t2 = System.nanoTime();
         writeEnv(mc, camera, gameRenderer, viewRotation, projection, partialTick);
         int count = visibleSections(mc, camera.getPosition(), viewRotation, projection);
         FOG[0] = RenderSystem.getShaderFogStart();
@@ -95,6 +103,7 @@ public final class WorldRender {
         FOG[3] = fc[1];
         FOG[4] = fc[2];
         FOG[5] = 1f;
+        long t3 = System.nanoTime();
         if (geometry != null) {
             try {
                 geometry.collect(camera.getPosition(), partialTick);
@@ -105,8 +114,40 @@ public final class WorldRender {
             }
         }
         RenderTarget target = mc.getMainRenderTarget();
-        drawn = Natives.render(ENV, ids, offsets, count, AtlasMirror.ATLAS_ID, SAMPLERS, FOG, target.width, target.height)
-            && Natives.composite();
+        long t4 = System.nanoTime();
+        drawn = Natives.render(ENV, ids, offsets, count, AtlasMirror.ATLAS_ID, SAMPLERS, FOG, target.width, target.height);
+        long t5 = System.nanoTime();
+        drawn = drawn && Natives.composite();
+        long t6 = System.nanoTime();
+        if (PROFILE) profile(t1 - t0, t2 - t1, t4 - t3, t5 - t4, t6 - t5, count, target.width, target.height, t0 - frameHead);
+    }
+
+    // -Dmetal189.profile=true: where a frame's time goes, logged every 5 seconds
+    private static final boolean PROFILE = Boolean.getBoolean("metal189.profile");
+    private static final double[] SUM = new double[12];
+    private static final double[] GPU = new double[3];
+    private static long profileStart, lastFrame;
+    private static int profileFrames;
+
+    private static void profile(long mesher, long drain, long geo, long render, long composite, int sections, int w, int h, long beforeTerrain) {
+        long now = System.nanoTime();
+        Natives.frameTimes(GPU);
+        double[] v = {mesher / 1e6, drain / 1e6, geo / 1e6, render / 1e6, composite / 1e6, GPU[0], GPU[1], GPU[2],
+            lastFrame != 0 ? (now - lastFrame) / 1e6 : 0, sections, beforeTerrain / 1e6};
+        lastFrame = now;
+        for (int i = 0; i < v.length; i++) SUM[i] += v[i];
+        profileFrames++;
+        if (profileStart == 0) profileStart = now;
+        if (now - profileStart < 5_000_000_000L) return;
+        double n = profileFrames;
+        metal189.mc1211.Metal189.LOG.info(String.format(java.util.Locale.ROOT,
+            "metal189 profile (%dx%d, %.0f sections): frame %.1f ms (%.0f fps) | mesher %.2f, uploads %.2f, moving geometry %.2f, "
+                + "engine %.2f (encode %.2f, GPU %.2f, waiting %.2f), composite %.2f ms; level rendering before the terrain %.2f ms",
+            w, h, SUM[9] / n, SUM[8] / n, 1000.0 / Math.max(SUM[8] / n, 1e-3), SUM[0] / n, SUM[1] / n, SUM[2] / n, SUM[3] / n, SUM[6] / n,
+            SUM[5] / n, SUM[7] / n, SUM[4] / n, SUM[10] / n));
+        java.util.Arrays.fill(SUM, 0);
+        profileFrames = 0;
+        profileStart = now;
     }
 
     /**
