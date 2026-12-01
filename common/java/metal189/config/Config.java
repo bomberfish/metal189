@@ -176,6 +176,14 @@ public final class Config {
                 if (in != null) try { in.close(); } catch (IOException ignored) {}
             }
         }
+        // a first start takes the default (High) profile, ray tracing included on hardware that accelerates it
+        if (!f.isFile()) Options.applyProfile(Options.DEFAULT_PROFILE, platform.rtAccelerated());
+        apply(p);
+        applyInput();
+    }
+
+    /** Applies settings read from a file or an import, after bringing older ones up to date; the settings it held. */
+    private static int apply(Properties p) {
         // older settings files saved what were then defaults: Ctrl+click = right click
         // (before version 2), shore foam at 100% (before version 3), smart leaves on and a
         // 64-chunk render distance limit (before version 4)
@@ -190,14 +198,16 @@ public final class Config {
         String rtGi = p.getProperty("rtGlobalIllumination");
         if (rtGi != null && p.getProperty("globalIllumination") == null)
             p.setProperty("globalIllumination", Boolean.parseBoolean(rtGi.trim()) ? "2" : "0");
-        // a first start takes the default (High) profile, ray tracing included on hardware that accelerates it
-        if (!f.isFile()) Options.applyProfile(Options.DEFAULT_PROFILE, platform.rtAccelerated());
         // Pixelated Waves was 1 (16 per block) or 2 (8 per block) before version 6
         String px = p.getProperty("waterWavePixels");
         if (version < 6 && px != null) p.setProperty("waterWavePixels", px.trim().equals("1") ? "16" : px.trim().equals("2") ? "8" : "0");
+        int applied = 0;
         for (Options.Opt o : Options.all()) {
             String v = p.getProperty(o.key);
-            if (v != null) o.parse(v);
+            if (v != null) {
+                o.parse(v);
+                applied++;
+            }
         }
         // Water Style became a preset over finer options (version 5): keep the old style's look
         // (the smooth and pixel styles kept their own wave strength)
@@ -206,13 +216,66 @@ public final class Config {
             Options.applyWaterStyle(waterStyle);
             if (waterStyle <= 1) waterWaveStrength = strength;
         }
-        applyInput();
+        return applied;
     }
 
-    public static void save() {
+    /** The settings as text (the settings file's format), to share or keep: see importSettings. */
+    public static String exportSettings() {
+        java.io.StringWriter w = new java.io.StringWriter();
+        try {
+            settings().store(w, "metal189 settings: Import Settings in the metal189 menu reads this from the clipboard");
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+        return w.toString();
+    }
+
+    /**
+     * Applies exported settings (older versions' too) and saves them. Returns how many it
+     * held, 0 when the text has none (not metal189 settings); options it leaves out keep
+     * their values.
+     */
+    public static int importSettings(String text) {
+        if (text == null) return 0;
+        Properties p = new Properties();
+        try {
+            p.load(new java.io.StringReader(text));
+        } catch (IOException | IllegalArgumentException e) {
+            return 0;
+        }
+        boolean any = false;
+        for (Options.Opt o : Options.all()) any |= p.getProperty(o.key) != null;
+        if (!any) return 0;
+        int n = apply(p);
+        applyInput();
+        save();
+        return n;
+    }
+
+    /** Writes the export next to the settings file; the file written. */
+    public static File exportToFile() throws IOException {
+        File f = new File(file().getParentFile(), "metal189-export.properties");
+        OutputStream out = new FileOutputStream(f);
+        try {
+            out.write(exportSettings().getBytes("UTF-8"));
+        } finally {
+            out.close();
+        }
+        return f;
+    }
+
+    /** The import file next to the settings file (read when the clipboard holds no settings). */
+    public static File importFile() { return new File(file().getParentFile(), "metal189-import.properties"); }
+
+    private static Properties settings() {
         Properties p = new Properties();
         p.setProperty("configVersion", Integer.toString(CONFIG_VERSION));
         for (Options.Opt o : Options.all()) p.setProperty(o.key, o.format());
+        return p;
+    }
+
+    public static void save() {
+        Properties p = settings();
         File f = file();
         f.getParentFile().mkdirs();
         OutputStream out = null;

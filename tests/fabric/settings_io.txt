@@ -1,0 +1,18 @@
+# Export Settings and Import Settings through the clipboard
+sleep 2
+config waterStyle 4
+config bloomStrength 150
+export
+config waterStyle 0
+config bloomStrength 100
+expect waterTextureNormals 0
+import
+expect waterTextureNormals 100
+expect waterStyle 4
+expect bloomStrength 150
+config waterStyle 0
+config bloomStrength 100
+screen main
+sleep 1
+capture main
+quit

@@ -33,6 +33,7 @@ public class SettingsScreen extends OptionsSubScreen {
     private final String page;
     private final Map<AbstractWidget, Opt> widgets = new LinkedHashMap<>();
     private Button profile;
+    private static Component status = Component.empty();   // the last export or import
 
     public SettingsScreen(Screen parent) { this(parent, MAIN); }
 
@@ -78,6 +79,12 @@ public class SettingsScreen extends OptionsSubScreen {
                 cells.add(Button.builder(Component.translatable("metal189.page." + p).append("..."),
                     b -> this.minecraft.gui.setScreen(new SettingsScreen(this, p))).width(150).build());
             }
+            this.list.addSmall(cells);   // export and import get a row of their own
+            cells.clear();
+            cells.add(Button.builder(Component.translatable("metal189.gui.export"), b -> this.exportSettings()).width(150)
+                .tooltip(Tooltip.create(Component.translatable("metal189.gui.export.desc"))).build());
+            cells.add(Button.builder(Component.translatable("metal189.gui.import"), b -> this.importSettings()).width(150)
+                .tooltip(Tooltip.create(Component.translatable("metal189.gui.import.desc"))).build());
         }
         this.list.addSmall(cells);
         this.refresh();
@@ -92,6 +99,37 @@ public class SettingsScreen extends OptionsSubScreen {
         var footer = this.layout.addToFooter(net.minecraft.client.gui.layouts.LinearLayout.horizontal().spacing(8));
         footer.addChild(Button.builder(Component.translatable("metal189.gui.reset"), b -> this.reset()).width(150).build());
         footer.addChild(Button.builder(CommonComponents.GUI_DONE, b -> this.onClose()).width(150).build());
+    }
+
+    /** Export Settings: to the clipboard, and a file next to the settings file. */
+    private void exportSettings() {
+        this.minecraft.keyboardHandler.setClipboard(Config.exportSettings());
+        try {
+            java.io.File f = Config.exportToFile();
+            status = Component.translatable("metal189.gui.exported", f.getName());
+        } catch (java.io.IOException e) {
+            status = Component.translatable("metal189.gui.exportedClipboard");
+        }
+    }
+
+    /** Import Settings: from the clipboard, or the import file when the clipboard holds none. */
+    private void importSettings() {
+        int n = Config.importSettings(this.minecraft.keyboardHandler.getClipboard());
+        String from = "clipboard";
+        if (n == 0 && Config.importFile().isFile()) {
+            try {
+                n = Config.importSettings(new String(java.nio.file.Files.readAllBytes(Config.importFile().toPath()), java.nio.charset.StandardCharsets.UTF_8));
+                from = Config.importFile().getName();
+            } catch (java.io.IOException ignored) {
+            }
+        }
+        if (n > 0) {
+            Pipeline.apply();
+            status = Component.translatable("metal189.gui.imported", n, from);
+            this.rebuildWidgets();
+        } else {
+            status = Component.translatable("metal189.gui.importNothing", Config.importFile().getName());
+        }
     }
 
     private void reset() {
@@ -188,6 +226,8 @@ public class SettingsScreen extends OptionsSubScreen {
         if (MAIN.equals(this.page)) {
             String dev = (metal189.backend.MtlDevice.current() != null ? metal189.backend.MtlDevice.current().getDeviceInfo().name() : "") + (Pipeline.rtSupported() ? " - " + I18n.get("metal189.gui.rtAvailable") : "");
             g.centeredText(this.font, dev, this.width / 2, this.layout.getHeaderHeight() - 11, 0xFFA0A0A0);
+            if (!status.getString().isEmpty())
+                g.centeredText(this.font, status, this.width / 2, this.height - this.layout.getFooterHeight() - 10, 0xFFFFFF80);
         }
     }
 

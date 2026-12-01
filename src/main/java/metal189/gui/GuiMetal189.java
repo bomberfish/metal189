@@ -33,6 +33,8 @@ public class GuiMetal189 extends GuiScreen implements GuiSlider.ISlider {
     private final Map<GuiButton, Opt> options = new IdentityHashMap<GuiButton, Opt>();
     private final Map<GuiButton, String> links = new IdentityHashMap<GuiButton, String>();
     private GuiButton profileButton;   // main page: cycles the quality profiles
+    private GuiButton exportButton, importButton;
+    private static String status = "";   // the last export or import
     private GuiButton hovered;
     private long hoverStart;
     /** Tests: show this option's tooltip as if hovered (the test window never moves the pointer). */
@@ -54,6 +56,7 @@ public class GuiMetal189 extends GuiScreen implements GuiSlider.ISlider {
         List<GuiButton> cells = new ArrayList<GuiButton>();
         int id = 0;
         for (Opt o : Options.page(page)) {
+            if (!Config.supports(o.key)) continue;   // options of the other platform (Retina Resolution, ...)
             GuiButton b = o.kind == Options.Kind.SLIDER
                     ? new GuiSlider(id++, 0, 0, 150, 20, name(o) + ": ", o.unit, o.min, o.max, o.get(), false, true, this)
                     : new GuiButton(id++, 0, 0, 150, 20, "");
@@ -66,10 +69,16 @@ public class GuiMetal189 extends GuiScreen implements GuiSlider.ISlider {
             cells.add(profileButton);
             if (cells.size() % 2 != 0) cells.add(null);
             for (String p : Options.PAGES) {
+                if (!hasOptions(p)) continue;
                 GuiButton b = new GuiButton(id++, 0, 0, 150, 20, I18n.format("metal189.page." + p) + "...");
                 links.put(b, p);
                 cells.add(b);
             }
+            if (cells.size() % 2 != 0) cells.add(null);
+            exportButton = new GuiButton(id++, 0, 0, 150, 20, I18n.format("metal189.gui.export"));
+            importButton = new GuiButton(id++, 0, 0, 150, 20, I18n.format("metal189.gui.import"));
+            cells.add(exportButton);
+            cells.add(importButton);
         }
         for (int i = 0; i < cells.size(); i += 2)
             list.rows.add(new Row(cells.get(i), i + 1 < cells.size() ? cells.get(i + 1) : null));
@@ -83,6 +92,12 @@ public class GuiMetal189 extends GuiScreen implements GuiSlider.ISlider {
     }
 
     private static String name(Opt o) { return I18n.format("metal189.opt." + o.key); }
+
+    /** Pages with at least one option on this platform. */
+    private static boolean hasOptions(String page) {
+        for (Opt o : Options.page(page)) if (Config.supports(o.key)) return true;
+        return false;
+    }
 
     private static String value(Opt o) {
         if (Options.isPreset(o.key)) {
@@ -141,6 +156,34 @@ public class GuiMetal189 extends GuiScreen implements GuiSlider.ISlider {
             Pipeline.apply();
             Config.save();
             refresh();
+            return;
+        }
+        if (b == exportButton) {
+            setClipboardString(Config.exportSettings());
+            try {
+                status = I18n.format("metal189.gui.exported", Config.exportToFile().getName());
+            } catch (IOException e) {
+                status = I18n.format("metal189.gui.exportedClipboard");
+            }
+            return;
+        }
+        if (b == importButton) {
+            int n = Config.importSettings(getClipboardString());
+            String from = "clipboard";
+            if (n == 0 && Config.importFile().isFile()) {
+                try {
+                    n = Config.importSettings(new String(java.nio.file.Files.readAllBytes(Config.importFile().toPath()), "UTF-8"));
+                    from = Config.importFile().getName();
+                } catch (IOException ignored) {
+                }
+            }
+            if (n > 0) {
+                Pipeline.apply();
+                status = I18n.format("metal189.gui.imported", n, from);
+                initGui();
+            } else {
+                status = I18n.format("metal189.gui.importNothing", Config.importFile().getName());
+            }
             return;
         }
         String link = links.get(b);
@@ -230,6 +273,7 @@ public class GuiMetal189 extends GuiScreen implements GuiSlider.ISlider {
         drawCenteredString(fontRendererObj, title, width / 2, 8, 0xFFFFFF);
         String dev = Native.deviceName() + (Pipeline.rtSupported() ? " - " + I18n.format("metal189.gui.rtAvailable") : "");
         drawCenteredString(fontRendererObj, dev, width / 2, 20, 0xA0A0A0);
+        if (MAIN.equals(page) && !status.isEmpty()) drawCenteredString(fontRendererObj, status, width / 2, list.bottom() + 3, 0xFFFF80);
         super.drawScreen(mouseX, mouseY, partialTicks);
         drawTooltip(mouseX, mouseY);
     }

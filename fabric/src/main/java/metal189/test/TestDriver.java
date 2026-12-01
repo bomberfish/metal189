@@ -193,6 +193,22 @@ public final class TestDriver {
                 }
                 return true;
             }
+            case "export" -> {   // the settings to the clipboard, as Export Settings does
+                mc.keyboardHandler.setClipboard(metal189.config.Config.exportSettings());
+                return true;
+            }
+            case "import" -> {   // the clipboard's settings, as Import Settings does
+                int n = metal189.config.Config.importSettings(mc.keyboardHandler.getClipboard());
+                metal189.world.Pipeline.apply();
+                Mtl.LOG.info("metal189 test: imported {} settings", n);
+                return true;
+            }
+            case "expect" -> {   // expect KEY VALUE: logs whether the setting holds the value
+                metal189.config.Options.Opt o = metal189.config.Options.get(a[1]);
+                String v = o == null ? "?" : o.format();
+                Mtl.LOG.info("metal189 test: expect {}={} -> {} ({})", a[1], a[2], v.equals(a[2]) ? "ok" : "FAILED", v);
+                return true;
+            }
             case "fps" -> {
                 fpsSeconds = Double.parseDouble(a[1]);
                 fpsFrames = 0;
