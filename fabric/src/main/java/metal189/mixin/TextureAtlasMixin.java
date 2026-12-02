@@ -18,6 +18,9 @@ public class TextureAtlasMixin {
 
     @Inject(method = "upload", at = @At("TAIL"))
     private void metal189$pbr(SpriteLoader.Preparations prep, CallbackInfo ci) {
-        if (TextureAtlas.LOCATION_BLOCKS.equals(this.location)) PbrAtlas.onUpload(prep);
+        if (TextureAtlas.LOCATION_BLOCKS.equals(this.location)) {
+            PbrAtlas.onUpload(prep);
+            metal189.world.Rain.reload();
+        }
     }
 }

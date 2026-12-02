@@ -3,6 +3,7 @@
   "package": "metal189.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": [
+    "WeatherEffectRendererMixin",
     "BufferBuilderMixin",
     "ClientLanguageMixin",
     "CreateWorldScreenAccessor",

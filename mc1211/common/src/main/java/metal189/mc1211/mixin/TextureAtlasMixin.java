@@ -22,6 +22,7 @@ public class TextureAtlasMixin {
         AtlasMirror.end();
         if (TextureAtlas.LOCATION_BLOCKS.equals(((TextureAtlas) (Object) this).location())) {
             PbrAtlas.onUpload(prep);
+            metal189.mc1211.world.Rain.reload();
             metal189.mc1211.world.TextureMirror.clear();   // resources reloaded
         }
     }

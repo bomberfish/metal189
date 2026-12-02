@@ -10,6 +10,11 @@ import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.RenderType;
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.Mixin;
+import net.minecraft.resources.ResourceLocation;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
+import org.spongepowered.asm.mixin.injection.ModifyArgs;
+import org.spongepowered.asm.mixin.injection.Slice;
+import org.spongepowered.asm.mixin.injection.invoke.arg.Args;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -46,6 +51,26 @@ public class LevelRendererMixin {
     @Inject(method = "renderClouds", at = @At("HEAD"), cancellable = true)
     private void metal189$clouds(CallbackInfo ci) {
         if (WorldRender.drawn()) ci.cancel();
+    }
+
+    // Soft Rain: the soft texture and the sky's tint for rain (not snow: between the two textures)
+    @ModifyArg(method = "renderSnowAndRain", index = 1, at = @At(value = "INVOKE", ordinal = 0,
+        target = "Lcom/mojang/blaze3d/systems/RenderSystem;setShaderTexture(ILnet/minecraft/resources/ResourceLocation;)V"))
+    private ResourceLocation metal189$rainTexture(ResourceLocation tex) { return metal189.mc1211.world.Rain.texture(tex); }
+
+    @ModifyArgs(method = "renderSnowAndRain",
+        at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/VertexConsumer;setColor(FFFF)Lcom/mojang/blaze3d/vertex/VertexConsumer;"),
+        slice = @Slice(from = @At(value = "INVOKE", ordinal = 0,
+                           target = "Lcom/mojang/blaze3d/systems/RenderSystem;setShaderTexture(ILnet/minecraft/resources/ResourceLocation;)V"),
+                       to = @At(value = "INVOKE", ordinal = 1,
+                           target = "Lcom/mojang/blaze3d/systems/RenderSystem;setShaderTexture(ILnet/minecraft/resources/ResourceLocation;)V")))
+    private void metal189$rainColor(Args a) {
+        if (!metal189.mc1211.world.Rain.active()) return;
+        float[] t = metal189.config.RainLook.TINT;
+        a.set(0, (float) a.get(0) * t[0]);
+        a.set(1, (float) a.get(1) * t[1]);
+        a.set(2, (float) a.get(2) * t[2]);
+        a.set(3, Math.min(1f, (float) a.get(3) * t[3]));
     }
 
     @Inject(method = "allChanged", at = @At("HEAD"))

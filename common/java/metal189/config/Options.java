@@ -232,13 +232,14 @@ public final class Options {
      * animated vanilla texture's pattern over gentle waves.
      */
     private static final String[] WATER_STYLE_KEYS = {"waterWaveStrength", "waterWavePixels", "waterTextureColor", "waterTextureOpacity",
-            "waterTextureNormals"};
+            "waterTextureNormals", "waterTexturePattern"};
     private static final int[][] WATER_STYLE_VALUES = {
-        {100, 0, 0, 0, 0},
-        {100, 16, 0, 0, 0},
-        {0, 0, 100, 0, 0},
-        {0, 0, 0, 0, 0},
-        {35, 0, 60, 0, 100},
+        {100, 0, 0, 0, 0, 0},
+        {100, 16, 0, 0, 0, 0},
+        {0, 0, 40, 0, 0, 100},
+        {0, 0, 0, 0, 0, 0},
+        {35, 0, 30, 0, 100, 100},
+        {100, 16, 0, 0, 0, 100},
     };
 
     public static void applyWaterStyle(int style) {
@@ -384,6 +385,7 @@ public final class Options {
         slider("water", "waterTextureColor", S, 0, 100, 5, "%");
         slider("water", "waterTextureOpacity", S, 0, 100, 5, "%");
         slider("water", "waterTextureNormals", S, 0, 200, 5, "%");
+        slider("water", "waterTexturePattern", S, 0, 200, 5, "%");
         slider("water", "waterCaustics", S, 0, 200, 5, "%");
         slider("water", "waterReflectivity", S, 2, 25, 1, "%");
         slider("water", "waterSunReflection", S, 0, 300, 5, "%");
@@ -403,6 +405,8 @@ public final class Options {
 
         toggle("sky", "sky", S);
         toggle("sky", "clouds", S);
+        named("sky", "rainStyle", S, 2);
+        slider("sky", "rainOpacity", S, 10, 100, 5, "%");
         toggle("sky", "volumetrics", S);
         slider("sky", "cloudCoverage", S, 0, 200, 5, "%");
         slider("sky", "cloudSpeed", S, 0, 400, 10, "%");

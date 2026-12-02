@@ -215,6 +215,7 @@ public final class WorldRender {
         float celestial = w.getTimeOfDay(pt);
         float rain = w.getRainLevel(pt), thunder = w.getThunderLevel(pt);
         Vec3 sky = w.getSkyColor(pos, pt);
+        metal189.config.RainLook.sky((float) sky.x, (float) sky.y, (float) sky.z);
         ENV.putFloat(152, pt);
         ENV.putFloat(156, celestial);
         ENV.putFloat(160, sunBrightness(celestial, rain, thunder));

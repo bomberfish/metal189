@@ -115,6 +115,7 @@ public final class Config {
     public static int waterTextureColor = 0;      // percent: the water's colour from the vanilla texture
     public static int waterTextureOpacity = 0;    // percent: the vanilla texture drawn on the surface
     public static int waterTextureNormals = 0;    // percent: waves made from the vanilla texture's pattern
+    public static int waterTexturePattern = 0;    // percent: the vanilla texture's pattern in the water's tone, glints and foam
     public static boolean waterCalmIndoors = true;
     public static int waterReflectivity = 4;      // reflectance facing the surface, percent (2 = physical)
     public static int waterSunReflection = 100;
@@ -141,6 +142,8 @@ public final class Config {
     public static int upscaling = 0;              // MetalFX: 0 off, 1 spatial, 2 temporal, 3 denoised (macOS 26)
     public static boolean retina = false;        // the window at the display's full pixel density (Fabric; on restart)
     public static boolean overlapFrames = false;
+    public static int rainStyle = 1;                // 0 vanilla, 1 soft (neutral streaks tinted by the sky)
+    public static int rainOpacity = 70;             // percent of vanilla's
     // input while in game (1.21.1): trackpad and mouse, told apart per movement
     public static int trackpadAim = 0;              // 0 on, 1 off while a mouse is in use, 2 off
     public static int mouseGrace = 15;              // tenths of a second: a mouse moved this recently is "in use"

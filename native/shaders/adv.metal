@@ -2140,7 +2140,7 @@ fragment float4 aoblur_fragment(FullscreenOut in [[stage_in]], constant AdvFrame
 #define WATER_COLOR   fr.tune[3]   // xyz: deep-water colour (linear), w: caustics
 #define WATER_UNDER   fr.tune[4]   // x: underwater visibility (blocks to 50%), y: distortion, z: flags, w: foam width
 #define WATER_WAVES2  fr.tune[21]  // x: direction (radians), y: alignment, z: long waves, w: short waves
-#define WATER_TEX     fr.tune[22]  // vanilla texture: x as the water's colour, y drawn on the surface, z as normals
+#define WATER_TEX     fr.tune[22]  // vanilla texture: x as the water's colour, y drawn on the surface, z as normals, w as a pattern
 #define WF_BIOME_TINT   1u
 #define WF_CALM_INDOORS 2u
 #define WF_RAIN_RIPPLES 4u
@@ -3378,6 +3378,31 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], bool front [[front_faci
     float3 waterCol = WATER_COLOR.rgb;
     if (wflags & WF_BIOME_TINT) waterCol *= toLinear(in.color.rgb) / max(toLinear(float3(1.0)), 1e-3);
     waterCol = mix(waterCol, toLinear(t.rgb * in.color.rgb) * 0.35, saturate(WATER_TEX.x));   // the vanilla texture's colour
+
+    // the vanilla texture as a pattern (Texture Pattern, WATER_TEX.w): not painted on, but read for
+    // where it is brighter or darker than the sprite's own average (vanilla's: 0.694, s.d. 0.072 in
+    // sRGB, the spread taken as the same share of the average for other packs). The water is a little lighter along the bright
+    // crest lines and deeper between them, the sun glints on the crests, foam follows them, and the
+    // tone drifts slowly over large areas.
+    float patS = top ? WATER_TEX.w : 0.0;
+    float crest = 0.0, trough = 0.0;
+    if (patS > 0.0) {
+        float L = dot(t.rgb, float3(0.2126, 0.7152, 0.0722));
+        // the sprite's average brightness: 16 texels spread over it (its quad's atlas rectangle)
+        float mean = 0.0;
+        for (int j = 0; j < 4; j++)
+            for (int i = 0; i < 4; i++) {
+                float2 f = (float2(i, j) + 0.5) / 4.0;
+                mean += dot(atlas.sample(s, mix(in.uvBounds.xy, in.uvBounds.zw, f), level(0.0)).rgb, float3(0.2126, 0.7152, 0.0722));
+            }
+        mean = max(mean / 16.0, 0.05);
+        float z = (L - mean) / max(0.104 * mean, 0.02);   // in standard deviations (vanilla's spread, relative)
+        crest = saturate(z / 3.0);
+        trough = saturate(-z / 0.7);
+        // large, slow (the wave texture's z is signed noise of a few units: scaled as the foam does)
+        float drift = clamp(waveTex.sample(wrep, xzRaw / 37.0 + float2(0.013, 0.007) * time).z * 0.18, -0.5, 0.5);
+        waterCol = pow(max(waterCol, 1e-4), float3(1.0 + drift * 0.3 * min(patS, 1.0)));
+    }
     float3 sigA = WATER_ABSORB.xyz;
     float3 sigT = sigA + WATER_ABSORB.w;
     float3 skyIn = skyAmbient(fr, skyLut, lin, float3(0, 1, 0)) * in.lm.y * in.lm.y;
@@ -3434,6 +3459,14 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], bool front [[front_faci
                      fr.blockLight.rgb * pow(in.lm.x, fr.blockLight.a) + 0.004;
         below = mix(below, albedo * lit, saturate(WATER_TEX.y * t.a));
     }
+    if (patS > 0.0) {
+        // light scattered near the surface, in the water's own hue, along the crests; deeper between
+        float3 tint = waterCol / max(max(waterCol.r, max(waterCol.g, waterCol.b)), 1e-3);
+        float3 lit = lightCol * saturate(dot(nWorld, Lw)) * shadow * skyGate + skyAmbient(fr, skyLut, lin, nWorld) * in.lm.y * in.lm.y +
+                     fr.blockLight.rgb * pow(in.lm.x, fr.blockLight.a);
+        below += tint * lit * (patS * 0.05 * crest);
+        below *= 1.0 - saturate(patS * 0.15 * trough);
+    }
 
     // shoreline foam: lacy patches that are dense where terrain reaches the surface and
     // thin out to scattered bubbles over shallow ground (full-height surfaces only, so
@@ -3448,7 +3481,7 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], bool front [[front_faci
         if (shore * level > 0.0) {
             float n1 = waveTex.sample(wrep, (xz + float2(0.11, -0.07) * time) / 1.7).z;
             float n2 = waveTex.sample(wrep, (xz - float2(0.05, 0.09) * time) / 0.9).z;
-            float pattern = saturate(0.5 + 0.18 * (n1 + 0.6 * n2));
+            float pattern = saturate(0.5 + 0.18 * (n1 + 0.6 * n2) + 0.25 * crest * min(patS, 1.0));   // breaks along the crests
             foam = smoothstep(1.0 - shore, 1.0 - shore + 0.1, pattern) * shore * level * min(WATER_SURFACE.w, 1.0) * 0.8;
         }
     }
@@ -3526,6 +3559,7 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], bool front [[front_faci
     if (fr.flags.y == 0 && WATER_SURFACE.y > 0.0) {
         float alpha = sqrt(0.0036 + 0.5 * variance);
         float g = sunGlint(nw, -dirWorld, Lw, alpha, 0.04);
+        g *= 1.0 + patS * 1.5 * crest - min(patS, 1.0) * 0.5 * trough;   // with Texture Pattern: brighter on the crests
         c += lightCol * g * WATER_SURFACE.y * shadow * skyGate * (1.0 - hitT) * (1.0 - foam) * (1.0 - 0.85 * fr.params.y);
     }
 

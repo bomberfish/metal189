@@ -1,0 +1,36 @@
+# Water texture blending (Texture Pattern, water styles) and Soft Rain, on the ocean at noon
+sleep 2
+config shaders true
+world water 1234567 default
+waitWorld
+fly
+cmd /gamerule doDaylightCycle false
+cmd /gamerule doMobSpawning false
+cmd /weather clear
+cmd /time set 5000
+cmd /tp @p 12 68 6 -60 32
+hud off
+sleep 14
+capture current
+config waterStyle 1
+sleep 2
+capture pixel-waves
+config waterStyle 5
+sleep 2
+capture pixel-pattern
+config waterCaustics 100
+sleep 2
+capture pixel-pattern-caustics100
+config waterCaustics 200
+config waterStyle 2
+sleep 2
+capture vanilla-pattern
+config waterStyle 5
+cmd /weather rain
+config rainStyle 0
+sleep 8
+capture rain-vanilla
+config rainStyle 1
+sleep 2
+capture rain-soft
+quit

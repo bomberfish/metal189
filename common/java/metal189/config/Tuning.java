@@ -149,6 +149,7 @@ public final class Tuning {
         t[88] = Config.waterTextureColor / 100f;
         t[89] = Config.waterTextureOpacity / 100f;
         t[90] = Config.waterTextureNormals / 100f;
+        t[91] = Config.waterTexturePattern / 100f;
         return t;
     }
 }

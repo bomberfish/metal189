@@ -150,6 +150,7 @@ public final class WorldRender implements MtlEncoder.FrameListener {
         Level w = mc.level;
         float pt = level.worldPartialTicks;
         var sky = level.skyRenderState;
+        if (sky.skyColor != null) metal189.config.RainLook.sky(sky.skyColor.x(), sky.skyColor.y(), sky.skyColor.z());
         float celestial = (float) (sky.sunAngle / (2 * Math.PI));
         celestial -= (float) Math.floor(celestial);
         float rain = w.getRainLevel(pt), thunder = w.getThunderLevel(pt);
