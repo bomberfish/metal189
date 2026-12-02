@@ -47,12 +47,8 @@ import org.lwjgl.system.MemoryUtil;
 public final class Capture {
     private Capture() {}
 
-    private static final int STRIDE = 32;
+    private static final int STRIDE = metal189.mc1211.world.Geometry.STRIDE;
     private static boolean lastOk;
-    private static ByteBuffer buf = MemoryUtil.memAlloc(1 << 20);
-    private static int vertices;
-    private static int[] draws = new int[5 * 64];
-    private static int drawCount;
     private static final Map<Mesh, Quads> MESHES = new WeakHashMap<>();
     private static final Set<Class<?>> WARNED = new HashSet<>();
     private static final Map<Class<?>, Kind> KINDS = new HashMap<>();
@@ -79,14 +75,9 @@ public final class Capture {
 
     static void collect(Vec3 cam, float partialTick) {
         lastOk = false;
-        vertices = 0;
-        drawCount = 0;
         CAPTURED.clear();
         MetalEngine me = MetalEngine.current;
-        if (me == null || !(me.delegate instanceof EngineImpl impl)) {
-            Natives.setGeometry(0L, 0L, draws, 0);
-            return;
-        }
+        if (me == null || !(me.delegate instanceof EngineImpl impl)) return;
         Minecraft mc = Minecraft.getInstance();
         float ticks = ((LevelRendererAccessor) mc.levelRenderer).flywheel$getTicks() + partialTick;
         Vec3i ro = impl.renderOrigin();
@@ -124,16 +115,16 @@ public final class Capture {
                 if (tex == 0) continue;
                 mask |= 1L << mi;
                 int flags = mat.cutout() != CutoutShaders.OFF ? 1 : 0;
-                int first = vertices;
+                int first = metal189.mc1211.world.Geometry.vertices();
                 for (int i = 0; i < list.length; i++) {
                     if (list[i] == null || deleted.get(i)) continue;
                     emit(kind, list[i], mesh, embedded ? envPose : null, ox, oy, oz, ticks, m, n, q);
                 }
-                if (vertices > first) addDraw(first, vertices - first, tex, flags);
+                int now = metal189.mc1211.world.Geometry.vertices();
+                if (now > first) metal189.mc1211.world.Geometry.addDraw(first, now - first, tex, flags);
             }
             if (mask != 0) CAPTURED.put(e.getValue(), mask);
         }
-        Natives.setGeometry(MemoryUtil.memAddress(buf), (long) vertices * STRIDE, draws, drawCount);
         lastOk = true;
     }
 
@@ -147,15 +138,6 @@ public final class Capture {
         return true;
     }
 
-    private static void addDraw(int first, int count, int tex, int flags) {
-        if ((drawCount + 1) * 5 > draws.length) draws = java.util.Arrays.copyOf(draws, draws.length * 2);
-        int o = drawCount++ * 5;
-        draws[o] = first;
-        draws[o + 1] = count;
-        draws[o + 2] = tex;
-        draws[o + 3] = flags;
-        draws[o + 4] = 0;
-    }
 
     // ---- instance types ----
 
@@ -268,8 +250,7 @@ public final class Capture {
             light = cl.light;
         }
         int iBlock = light & 0xFFFF, iSky = (light >>> 16) & 0xFFFF;
-        ensure(vertices + mesh.count);
-        long base = MemoryUtil.memAddress(buf) + (long) vertices * STRIDE;
+        long base = metal189.mc1211.world.Geometry.reserve(mesh.count);
         for (int v = 0; v < mesh.count; v++) {
             float lx = mesh.x[v], ly = mesh.y[v] * scaleY, lz = mesh.z[v];
             float px = m.m00() * lx + m.m10() * ly + m.m20() * lz + m.m30();
@@ -313,7 +294,7 @@ public final class Capture {
             MemoryUtil.memPutByte(a + 30, (byte) Math.round(nz * 127f));
             MemoryUtil.memPutByte(a + 31, (byte) 0);
         }
-        vertices += mesh.count;
+        metal189.mc1211.world.Geometry.advance(mesh.count);
     }
 
     /** The level's packed light at a position relative to Flywheel's render origin. */
@@ -337,11 +318,6 @@ public final class Capture {
         }
     }
 
-    private static void ensure(int vertexCount) {
-        long need = (long) vertexCount * STRIDE;
-        if (need <= buf.capacity()) return;
-        buf = MemoryUtil.memRealloc(buf, (int) Math.min(Integer.MAX_VALUE - 8, Math.max(need, (long) buf.capacity() * 2)));
-    }
 
     // ---- meshes ----
 

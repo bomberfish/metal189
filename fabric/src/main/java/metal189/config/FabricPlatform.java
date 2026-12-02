@@ -36,7 +36,7 @@ public final class FabricPlatform implements Config.Platform {
     private static final java.util.Set<String> UNSUPPORTED = java.util.Set.of("maxRenderDistance", "smartLeaves", "leavesDetailDistance",
         "ctrlClickRightClick", "underwaterOverlay", "rtEntities", "playerShadow", "overlapFrames",
         "trackpadAim", "mouseGrace", "trackpadSensitivity", "mouseSensitivity", "palmRejection", "palmSize", "trackpadSettle",
-        "trackpadOneContact", "trackpadJumpLimit");
+        "trackpadOneContact", "trackpadJumpLimit", "waterMobsInEngine");
 
     @Override
     public boolean supports(String key) { return !UNSUPPORTED.contains(key); }

@@ -115,7 +115,8 @@ public final class Config {
     public static int waterTextureColor = 0;      // percent: the water's colour from the vanilla texture
     public static int waterTextureOpacity = 0;    // percent: the vanilla texture drawn on the surface
     public static int waterTextureNormals = 0;    // percent: waves made from the vanilla texture's pattern
-    public static int waterTexturePattern = 0;    // percent: the vanilla texture's pattern in the water's tone, glints and foam
+    public static int waterTexturePattern = 0;
+    public static boolean waterMobsInEngine = true;   // 1.21.1: mobs in water drawn by the engine (seen through the water)    // percent: the vanilla texture's pattern in the water's tone, glints and foam
     public static boolean waterCalmIndoors = true;
     public static int waterReflectivity = 4;      // reflectance facing the surface, percent (2 = physical)
     public static int waterSunReflection = 100;

@@ -1,0 +1,26 @@
+# Mobs in water (EntityCapture): fish in a pool drawn by the engine under the surface, then by Minecraft
+sleep 2
+config shaders true
+world fish 42 flat
+waitWorld
+fly
+cmd /gamerule doDaylightCycle false
+cmd /gamerule doMobSpawning false
+cmd /time set 5000
+cmd /fill -4 -64 1 6 -64 10 minecraft:sand
+cmd /fill -4 -63 1 6 -61 10 minecraft:water
+cmd /tp @p 1 -57 -1 0 55
+cmd /summon minecraft:cod 0 -61.6 3 {NoAI:1b,Rotation:[90f,0f]}
+cmd /summon minecraft:salmon 2 -61.8 4 {NoAI:1b,Rotation:[60f,0f]}
+cmd /summon minecraft:tropical_fish -1 -62.3 5 {NoAI:1b,Variant:65536}
+cmd /summon minecraft:pufferfish 3 -61.6 2.5 {NoAI:1b}
+cmd /summon minecraft:squid 1 -62.6 6 {NoAI:1b}
+hud off
+sleep 8
+config waterMobsInEngine true
+sleep 2
+capture engine
+config waterMobsInEngine false
+sleep 2
+capture minecraft
+quit

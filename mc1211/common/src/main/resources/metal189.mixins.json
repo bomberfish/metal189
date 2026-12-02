@@ -15,6 +15,7 @@
     "NativeImageAccessor",
     "SpriteContentsMixin",
     "TextureAtlasMixin",
+    "RenderStateShardAccessor",
     "RenderTargetMixin",
     "VideoSettingsScreenMixin",
     "WindowAccessor",

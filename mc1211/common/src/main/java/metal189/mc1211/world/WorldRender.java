@@ -42,8 +42,8 @@ public final class WorldRender {
     private static boolean drawn;
     /**
      * Moving geometry for the engine (a loader's Flywheel support): called each frame before the
-     * engine renders, with the camera position and partial tick; hands its quads to
-     * Natives.setGeometry. Null without it.
+     * engine renders, with the camera position and partial tick; appends its quads to Geometry.
+     * Null without it.
      */
     public static GeometrySource geometry;
 
@@ -104,15 +104,26 @@ public final class WorldRender {
         FOG[4] = fc[2];
         FOG[5] = 1f;
         long t3 = System.nanoTime();
+        Geometry.begin();
         if (geometry != null) {
             try {
                 geometry.collect(camera.getPosition(), partialTick);
             } catch (Throwable t) {
                 metal189.mc1211.Metal189.LOG.warn("metal189: moving geometry failed", t);
                 geometry = null;
-                Natives.setGeometry(0L, 0L, new int[0], 0);
+                Geometry.begin();
             }
         }
+        try {
+            net.minecraft.client.renderer.culling.Frustum frustum = new net.minecraft.client.renderer.culling.Frustum(viewRotation, projection);
+            Vec3 cp = camera.getPosition();
+            frustum.prepare(cp.x, cp.y, cp.z);
+            EntityCapture.collect(mc, camera, partialTick, frustum);
+        } catch (Throwable t) {
+            metal189.mc1211.Metal189.LOG.warn("metal189: mobs in water failed", t);
+            metal189.config.Config.waterMobsInEngine = false;
+        }
+        Geometry.submit();
         RenderTarget target = mc.getMainRenderTarget();
         long t4 = System.nanoTime();
         drawn = Natives.render(ENV, ids, offsets, count, AtlasMirror.ATLAS_ID, SAMPLERS, FOG, target.width, target.height);

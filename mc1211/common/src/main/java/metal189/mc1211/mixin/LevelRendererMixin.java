@@ -73,6 +73,16 @@ public class LevelRendererMixin {
         a.set(3, Math.min(1f, (float) a.get(3) * t[3]));
     }
 
+    // Mobs in Water: an entity the engine drew (EntityCapture) keeps only the layers it did not
+    @ModifyArgs(method = "renderEntity", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/renderer/entity/EntityRenderDispatcher;render(Lnet/minecraft/world/entity/Entity;DDDFFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V"))
+    private void metal189$capturedEntity(Args a) {
+        if (!WorldRender.drawn()) return;
+        net.minecraft.world.entity.Entity e = a.get(0);
+        if (metal189.mc1211.world.EntityCapture.captured(e))
+            a.set(7, metal189.mc1211.world.EntityCapture.without(a.<net.minecraft.client.renderer.MultiBufferSource>get(7)));
+    }
+
     @Inject(method = "allChanged", at = @At("HEAD"))
     private void metal189$allChanged(CallbackInfo ci) { Mesher.reset(); }
 
