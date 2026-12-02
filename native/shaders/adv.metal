@@ -1857,9 +1857,10 @@ fragment float4 blocklight_trace_fragment(FullscreenOut in [[stage_in]], constan
                                           device const uint* grid [[buffer(17)]],
                                           texture3d<uint> props [[texture(3)]],
                                           texture2d<float> atlas [[texture(7)]], sampler pointS [[sampler(2)]]) {
-    uint2 px = uint2(in.position.xy);
+    // half resolution (as the GI): one pixel for each 2x2 of the G-buffer, at its pixel (1, 1)
+    uint2 px = min(uint2(in.position.xy) * 2u + 1u, uint2(fr.screen.xy) - 1u);
     if (depth.read(px) >= 1.0) return float4(0.0, 0.0, 0.0, 1.0);
-    float2 ndc = float2(in.position.x * fr.screen.z * 2.0 - 1.0, in.position.y * fr.screen.w * 2.0 - 1.0) - fr.jitter.xy;
+    float2 ndc = float2((float(px.x) + 0.5) * fr.screen.z * 2.0 - 1.0, (float(px.y) + 0.5) * fr.screen.w * 2.0 - 1.0) - fr.jitter.xy;
     float4 pf = fr.invProj * float4(ndc, 1.0, 1.0);
     float3 rd = pf.xyz / pf.w;
     float3 eye = rd * (gLinZ.read(px).r / -rd.z);
@@ -1954,7 +1955,7 @@ fragment float4 blocklight_trace_fragment(FullscreenOut in [[stage_in]], constan
     return float4(min(sum, float3(64.0)), 1.0);
 }
 
-// Temporal accumulation of the ray-traced block light (full resolution), as the GI's: last
+// Temporal accumulation of the ray-traced block light (half resolution), as the GI's: last
 // frame's history reprojected with the camera motion, disocclusions rejected by depth, up to
 // `valid` frames (0: no history; fewer while a moving light, the held one, is lit).
 fragment GiTemporalOut block_temporal_fragment(FullscreenOut in [[stage_in]], constant AdvFrame& fr [[buffer(1)]],
@@ -1964,12 +1965,13 @@ fragment GiTemporalOut block_temporal_fragment(FullscreenOut in [[stage_in]], co
                                                depth2d<float> depth [[texture(4)]], sampler lin [[sampler(0)]]) {
     GiTemporalOut o;
     uint2 c = uint2(in.position.xy);
+    uint2 fp = min(c * 2u + 1u, uint2(fr.screen.xy) - 1u);   // the G-buffer pixel it stands for
     float4 cur = sample.read(c);
-    float z = gLinZ.read(c).r;
+    float z = gLinZ.read(fp).r;
     o.z = float2(z, 1.0);
     o.gi = cur;
-    if (valid < 0.5 || depth.read(c) >= 1.0) return o;
-    float2 ndc = float2(in.position.x * fr.screen.z * 2.0 - 1.0, in.position.y * fr.screen.w * 2.0 - 1.0) - fr.jitter.xy;
+    if (valid < 0.5 || depth.read(fp) >= 1.0) return o;
+    float2 ndc = float2((float(fp.x) + 0.5) * fr.screen.z * 2.0 - 1.0, (float(fp.y) + 0.5) * fr.screen.w * 2.0 - 1.0) - fr.jitter.xy;
     float4 pf = fr.invProj * float4(ndc, 1.0, 1.0);
     float3 rd = pf.xyz / pf.w;
     float3 rel = (fr.invView * float4(rd * (z / -rd.z), 1.0)).xyz;
@@ -1988,21 +1990,23 @@ fragment GiTemporalOut block_temporal_fragment(FullscreenOut in [[stage_in]], co
     return o;
 }
 
-// Separable depth/normal-aware blur of the ray-traced block light (full resolution, p.xy:
-// direction, p.z: radius in pixels between taps).
+// Separable depth/normal-aware blur of the ray-traced block light (half resolution, guided by
+// the G-buffer at the pixels it stands for; p.xy: direction, p.z: half-resolution pixels between taps).
 fragment float4 blockblur_fragment(FullscreenOut in [[stage_in]], constant AdvFrame& fr [[buffer(1)]],
                                    texture2d<float> src [[texture(0)]], texture2d<float> gLinZ [[texture(1)]],
                                    texture2d<float> gNormal [[texture(2)]], constant float4& p [[buffer(0)]]) {
     int2 c = int2(in.position.xy);
     int2 mx = int2(src.get_width(), src.get_height()) - 1;
-    float z0 = gLinZ.read(uint2(c)).r;
-    float3 n0 = gNormal.read(uint2(c)).xyz;
+    uint2 full = uint2(fr.screen.xy) - 1u;
+    float z0 = gLinZ.read(min(uint2(c) * 2u + 1u, full)).r;
+    float3 n0 = gNormal.read(min(uint2(c) * 2u + 1u, full)).xyz;
     float4 sum = 0.0;
     float wsum = 0.0;
     for (int i = -4; i <= 4; i++) {
         int2 q = clamp(c + int2(p.xy * p.z) * i, int2(0), mx);
-        float z = gLinZ.read(uint2(q)).r;
-        float3 nq = gNormal.read(uint2(q)).xyz;
+        uint2 fq = min(uint2(q) * 2u + 1u, full);
+        float z = gLinZ.read(fq).r;
+        float3 nq = gNormal.read(fq).xyz;
         float w = exp(-float(i * i) / 8.0) * exp(-abs(z - z0) / max(z0 * 0.02, 0.03)) * pow(saturate(dot(nq, n0)), 16.0);
         sum += src.read(uint2(q)) * w;
         wsum += w;
@@ -2980,7 +2984,27 @@ fragment float4 light_fragment(FullscreenOut in [[stage_in]],
     }
     // block light fades in daylight (vanilla's lightmap is closer to max(sky, block) than a sum)
     float daySky = (rtSky ? saturate(giS.a) : skyLight * skyLight) * fr.sunDirWorld.w;
-    float4 rtb = (fr.flags.x & ADV_RT_BLOCK) ? blockRt.read(px) : float4(0.0);
+    float4 rtb = float4(0.0);
+    if (fr.flags.x & ADV_RT_BLOCK) {
+        // from half resolution: the 4 nearest samples, bilinear, weighted by how close their
+        // depth is to this pixel's (no light bleeding across silhouettes)
+        float2 t = (float2(px) + 0.5) * 0.5 - 0.5;
+        float2 f = fract(t);
+        int2 i0 = int2(floor(t));
+        int2 mx = int2(blockRt.get_width(), blockRt.get_height()) - 1;
+        uint2 full = uint2(fr.screen.xy) - 1u;
+        float zc = gLinZ.read(px).r;
+        float wsum = 0.0;
+        for (int k = 0; k < 4; k++) {
+            int2 q = clamp(i0 + int2(k & 1, k >> 1), int2(0), mx);
+            float bw = ((k & 1) ? f.x : 1.0 - f.x) * ((k >> 1) ? f.y : 1.0 - f.y);
+            float zq = gLinZ.read(min(uint2(q) * 2u + 1u, full)).r;
+            float w = (bw + 1e-3) * exp(-abs(zq - zc) / max(zc * 0.03, 0.05));
+            rtb += blockRt.read(uint2(q)) * w;
+            wsum += w;
+        }
+        rtb /= max(wsum, 1e-5);
+    }
     if (rtb.a > 0.5) {
         // ray traced (blocklight_trace_fragment): every light with its own shadows, the held
         // light included

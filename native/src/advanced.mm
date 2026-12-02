@@ -501,12 +501,12 @@ void ensureTargets(int w, int h) {
     S.t.ao[1] = rt(MTLPixelFormatR16Float, (w + 1) / 2, (h + 1) / 2, @"rtao1");
     S.t.giSample = rt(MTLPixelFormatRGBA16Float, (w + 1) / 2, (h + 1) / 2, @"giSample");
     S.t.reflTrace = rt(MTLPixelFormatRGBA16Float, w, h, @"reflTrace");
-    S.t.blockRt = rt(MTLPixelFormatRGBA16Float, w, h, @"blockLightRt");
+    S.t.blockRt = rt(MTLPixelFormatRGBA16Float, (w + 1) / 2, (h + 1) / 2, @"blockLightRt");   // half resolution, as the GI
     S.t.sunRt = rt(MTLPixelFormatRG8Unorm, w, h, @"sunRt");
     for (int i = 0; i < 2; i++) {
-        S.t.blockHist[i] = rt(MTLPixelFormatRGBA16Float, w, h, @"blockLightHistory");
-        S.t.blockZ[i] = rt(MTLPixelFormatRG32Float, w, h, @"blockLightDepth");
-        S.t.blockBlur[i] = rt(MTLPixelFormatRGBA16Float, w, h, @"blockLightBlur");
+        S.t.blockHist[i] = rt(MTLPixelFormatRGBA16Float, (w + 1) / 2, (h + 1) / 2, @"blockLightHistory");
+        S.t.blockZ[i] = rt(MTLPixelFormatRG32Float, (w + 1) / 2, (h + 1) / 2, @"blockLightDepth");
+        S.t.blockBlur[i] = rt(MTLPixelFormatRGBA16Float, (w + 1) / 2, (h + 1) / 2, @"blockLightBlur");
     }
     S.blockHistory = false;
     for (int i = 0; i < 2; i++) {
@@ -1659,7 +1659,7 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
                 b.label = @"block light blur";
                 [b setRenderPipelineState:S.blockBlurPso];
                 [b setFragmentBytes:&fr length:sizeof fr atIndex:1];
-                simd_float4 step = pass == 0 ? simd_make_float4(1, 0, 1.5f, 0) : simd_make_float4(0, 1, 1.5f, 0);
+                simd_float4 step = pass == 0 ? simd_make_float4(1, 0, 1.0f, 0) : simd_make_float4(0, 1, 1.0f, 0);   // (half-resolution pixels)
                 [b setFragmentBytes:&step length:sizeof step atIndex:0];
                 [b setFragmentTexture:pass == 0 ? S.t.blockHist[cur] : S.t.blockBlur[0] atIndex:0];
                 [b setFragmentTexture:S.t.linZ atIndex:1];

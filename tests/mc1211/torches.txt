@@ -1,0 +1,22 @@
+# Ray-traced block light (half resolution): torches on a wall at night, a pillar in front (edges)
+sleep 2
+config shaders true
+world torches 42 flat
+waitWorld
+fly
+cmd /gamerule doDaylightCycle false
+cmd /gamerule doMobSpawning false
+cmd /time set 18000
+cmd /fill -6 -60 6 6 -56 6 minecraft:stone_bricks
+cmd /setblock -3 -58 5 minecraft:wall_torch[facing=north]
+cmd /setblock 3 -58 5 minecraft:wall_torch[facing=north]
+cmd /setblock 0 -60 3 minecraft:lantern
+cmd /fill 1 -60 2 1 -57 2 minecraft:oak_log
+cmd /tp @p 0 -59 -3 0 10
+hud off
+sleep 12
+capture near
+cmd /tp @p 0 -55 -12 0 15
+sleep 4
+capture far
+quit
