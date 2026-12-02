@@ -88,6 +88,7 @@ public final class WorldRender implements MtlEncoder.FrameListener {
         fog[3] = cam.fogData.color.y;
         fog[4] = cam.fogData.color.z;
         fog[5] = 1f;
+        EntityCapture.submit();         // mobs in water (captured when Minecraft submitted its entities)
         long frame = encoder.frame();   // the held-back clears of the main target go first
         long token = Eng.render(frame, color.texture().handle(), depth.texture().handle(), env, ids, offsets, count, depthAB, ATLAS_ID, samplers, fog);
         if (token == 0L) return false;

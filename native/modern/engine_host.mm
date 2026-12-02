@@ -90,6 +90,24 @@ simd_float4x4 mat(const float* f) {
     return m;
 }
 
+// ---- moving geometry from Java (mobs in water): drawn by the engine like entities ----
+constexpr int kGeoFormat = 9001;   // vertex layout id: position f32x3, colour u8x4, uv f32x2, lightmap i16x2, normal i8x3
+constexpr int kGeoStride = 32;
+constexpr int kGeoSlots = kFramesInFlight + 1;   // a buffer per frame in flight (and the one being written)
+id<MTLBuffer> g_geoBuf[kGeoSlots];
+int g_geoSlot = 0;
+std::vector<AdvGeometry> g_geometry;   // this frame's draws (mv set at render)
+
+void registerGeoFormat() {
+    //                      kind, GL type, count, offset, normalised
+    const int32_t attrs[] = {0, 0x1406, 3, 0, 0,    // position: float
+                             1, 0x1401, 4, 12, 1,   // colour: unsigned byte
+                             2, 0x1406, 2, 16, 0,   // uv: float
+                             3, 0x1402, 2, 24, 0,   // lightmap: short (0..240)
+                             4, 0x1400, 3, 28, 1};  // normal: byte
+    formatRegister(kGeoFormat, kGeoStride, attrs, 5);
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -101,6 +119,7 @@ EXPORT int mh_init(void* backendDevice, const void* metallib, int64_t size) {
         id<MTL4CommandQueue> q = BORROW(id<MTL4CommandQueue>, mb_device_queue(backendDevice));
         id<MTL4Compiler> c = BORROW(id<MTL4Compiler>, mb_device_compiler(backendDevice));
         g_ok = engineInitHosted(dev, q, c, metallib, (size_t)size) && initConvert();
+        if (g_ok) registerGeoFormat();
         return g_ok ? 1 : 0;
     }
 }
@@ -123,6 +142,56 @@ EXPORT void mh_texture(int texId, void* tex) {
 
 // LabPBR material atlases laid out like the block atlas, as engine texture ids (0: none).
 EXPORT void mh_set_pbr(int normalTex, int specularTex) { advancedSetPbr(normalTex, specularTex); }
+
+// This frame's moving geometry (Java's Geometry): `bytes` of format-9001 vertices at `data`
+// (copied), in `count` draws of 5 ints {first vertex, vertex count, engine texture id, flags (1
+// alpha-tested, 2 culled), 0}. Before mh_render.
+EXPORT void mh_set_geometry(const void* data, int64_t bytes, const int32_t* draws, int count) {
+    @autoreleasepool {
+        g_geometry.clear();
+        if (!g_ok || bytes <= 0 || count <= 0) return;
+        g_geoSlot = (g_geoSlot + 1) % kGeoSlots;   // not one the GPU may still be reading
+        if (!g_geoBuf[g_geoSlot] || g_geoBuf[g_geoSlot].length < (NSUInteger)bytes) {
+            NSUInteger cap = std::max<NSUInteger>((NSUInteger)bytes + (NSUInteger)bytes / 2, 1u << 20);
+            g_geoBuf[g_geoSlot] = [device() newBufferWithLength:cap options:MTLResourceStorageModeShared];
+            g_geoBuf[g_geoSlot].label = @"moving geometry";
+        }
+        id<MTLBuffer> buf = g_geoBuf[g_geoSlot];
+        memcpy(buf.contents, data, (size_t)bytes);
+        for (int i = 0; i < count; i++) {
+            const int32_t* r = &draws[(size_t)i * 5];
+            if (r[1] < 4) continue;
+            AdvGeometry g{};
+            g.vb = buf;
+            g.vbOffset = 0;
+            g.format = kGeoFormat;
+            g.prim = 7;   // GL_QUADS
+            g.count = (uint32_t)r[1] & ~3u;
+            g.firstVertex = (uint32_t)r[0];
+            g.indexedArena = false;
+            g.texMat = matrix_identity_float4x4;
+            g.tex = r[2];
+            uint32_t sampler[8] = {0x2702, 0x2600, 0x812F, 0x812F, 1000, 0, 0, 0};   // nearest, mipmapped, clamped
+            float lodMin = -1000.f, lodMax = 1000.f, aniso = 1.f;
+            memcpy(&sampler[5], &lodMin, 4);
+            memcpy(&sampler[6], &lodMax, 4);
+            memcpy(&sampler[7], &aniso, 4);
+            memcpy(g.sampler, sampler, sizeof sampler);
+            g.alphaTest = (r[3] & 1) != 0;
+            g.alphaRef = 0.1f;
+            g.cull = (r[3] & 2) != 0;
+            g.cullFace = 0x405;    // GL_BACK
+            g.frontFace = 0x901;   // GL_CCW
+            g.shadowOnly = false;
+            g.item.color = simd_make_float4(1, 1, 1, 1);
+            g.item.normal = simd_make_float4(0, 1, 0, 0);
+            g.item.lightmap = simd_make_float4(0, 0, 0, 0);
+            g.item.alpha = simd_make_float4(0.1f, 4.0f /* GL_GREATER */, 0.0f, (float)r[4]);
+            g.item.overlay = simd_make_float4(0, 0, 0, 0);
+            g_geometry.push_back(g);
+        }
+    }
+}
 
 // layer: 0 solid, 1 cutout (mipmapped), 2 cutout, 3 translucent. Vertices: Minecraft's block format
 // (28 bytes), positions relative to the section origin (ox, oy, oz).
@@ -181,6 +250,15 @@ EXPORT void* mh_render(void* frame, void* colorPtr, void* mcDepthPtr, const void
             const Section* s = section(ids[i]);
             if (s && s->layers[3]) w.terrain[3].push_back({(uint32_t)ids[i], offs[i * 3], offs[i * 3 + 1], offs[i * 3 + 2]});
         }
+
+        // moving geometry: camera-relative, so the view (rotation, view bobbing) is its model-view
+        for (AdvGeometry& g : g_geometry) {
+            g.mv = w.view;
+            g.normal = w.view;
+            g.normal.columns[3] = simd_make_float4(0, 0, 0, 1);
+            w.geometry.push_back(g);
+        }
+        g_geometry.clear();
 
         ensureDepth(color.width, color.height);
         advancedRender(cmd, w, color, g_depth);

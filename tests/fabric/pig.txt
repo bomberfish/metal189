@@ -1,0 +1,20 @@
+# EntityCapture on land (-Dmetal189.captureAllEntities): a pig drawn by the engine vs by Minecraft
+sleep 2
+config shaders true
+world pig 42 flat
+waitWorld
+fly
+cmd /gamerule advance_time false
+cmd /gamerule spawn_mobs false
+cmd /time set 5000
+cmd /tp @p 0 -58 0 0 30
+cmd /summon minecraft:pig 0 -60 3 {NoAI:1b,Rotation:[90f,0f]}
+hud off
+sleep 8
+config waterMobsInEngine true
+sleep 2
+capture engine
+config waterMobsInEngine false
+sleep 2
+capture minecraft
+quit

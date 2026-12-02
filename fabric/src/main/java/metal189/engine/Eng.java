@@ -20,7 +20,7 @@ public final class Eng {
     private static final ValueLayout P = ValueLayout.JAVA_LONG, I = ValueLayout.JAVA_INT, J = ValueLayout.JAVA_LONG;
     private static final ValueLayout A = ValueLayout.ADDRESS;
 
-    private static MethodHandle init, rtSupported, rtAccelerated, setEnabled, setFeatures, setParam, setTuning, setTables, texture, setPbr;
+    private static MethodHandle init, rtSupported, rtAccelerated, setEnabled, setFeatures, setParam, setTuning, setTables, texture, setPbr, setGeometry;
     private static MethodHandle sectionUpload, sectionSolid, sectionDelete, render, frameDone, rtRelease;
     private static boolean ok, tried;
 
@@ -43,6 +43,7 @@ public final class Eng {
             setTables = Mtl.downcall("mh_set_tables", v(A, A, A), false);
             texture = Mtl.downcall("mh_texture", v(I, P), false);
             setPbr = Mtl.downcall("mh_set_pbr", v(I, I), false);
+            setGeometry = Mtl.downcall("mh_set_geometry", v(P, J, A, I), true);
             sectionUpload = Mtl.downcall("mh_section_upload", v(I, I, P, J, I, I, I, I), false);
             sectionDelete = Mtl.downcall("mh_section_delete", v(I), false);
             sectionSolid = Mtl.downcall("mh_section_solid", v(I, P, I, I), false);
@@ -108,6 +109,11 @@ public final class Eng {
     }
 
     /** The material atlases (engine texture ids, 0: none); see metal189.world.PbrAtlas. */
+    /** This frame's moving geometry (Geometry): format-9001 vertices at `data`, draws of 5 ints. Before render. */
+    public static void setGeometry(long data, long bytes, int[] draws, int count) {
+        try { setGeometry.invokeExact(data, bytes, MemorySegment.ofArray(draws), count); } catch (Throwable t) { throw rethrow(t); }
+    }
+
     public static void setPbr(int normalTex, int specularTex) {
         try { setPbr.invokeExact(normalTex, specularTex); } catch (Throwable t) { throw rethrow(t); }
     }

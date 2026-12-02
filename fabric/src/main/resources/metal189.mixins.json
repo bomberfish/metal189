@@ -4,6 +4,8 @@
   "compatibilityLevel": "JAVA_25",
   "client": [
     "WeatherEffectRendererMixin",
+    "EntitySubmitMixin",
+    "RenderTypeAccessor",
     "BufferBuilderMixin",
     "ClientLanguageMixin",
     "CreateWorldScreenAccessor",
