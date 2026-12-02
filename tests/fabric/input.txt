@@ -1,0 +1,10 @@
+# The Water settings page (scrolled to the end) and the Sky page
+sleep 2
+config shaders true
+world waterpage 42 flat
+waitWorld
+sleep 3
+screen input
+sleep 2
+capture input
+quit

@@ -195,10 +195,21 @@ public class SettingsScreen extends OptionsSubScreen {
 
     /** A number as shown: units starting with "/10" keep the value in tenths ("/10 blocks": 2.5 blocks). */
     private static String shown(Opt o, int v) {
+        if ("palmSize".equals(o.key) && metal189.engine.Eng.ok()) {   // what touches the trackpad now, to set it by
+            float[] st = new float[4];
+            metal189.engine.Eng.pointerStatus(st);
+            return v + (st[0] > 0 ? String.format(Locale.ROOT, " (now %.0f)", st[1]) : " (now \u2013)");
+        }
         String named = "metal189.opt." + o.key + ".v" + v;
         if (has(named)) return I18n.get(named);
         if (o.unit.startsWith("/10")) return String.format(Locale.ROOT, "%.1f", v / 10f) + o.unit.substring(3);
         return v + o.unit;
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if ("input".equals(this.page)) this.refresh();   // Palm Size shows the trackpad's contacts live
     }
 
     @Override

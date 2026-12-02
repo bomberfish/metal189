@@ -57,6 +57,8 @@ public final class Pipeline {
         rtWasOn = rtOn;
         Eng.setTuning(Tuning.values());
         Eng.setFeatures(features);
+        Eng.pointerConfigure(new int[] {Config.trackpadAim, Config.mouseGrace * 100, Config.trackpadSensitivity, Config.mouseSensitivity,
+            Config.palmRejection ? 1 : 0, Config.palmSize, Config.trackpadSettle, Config.trackpadOneContact ? 1 : 0, Config.trackpadJumpLimit});
         Eng.setEnabled(want);
         if (want != advanced) Mtl.LOG.info("metal189: advanced pipeline {}", want ? "on" : "off");
         advanced = want;

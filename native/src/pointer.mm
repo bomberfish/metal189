@@ -11,8 +11,10 @@
 // - or always / while a mouse is in use (Trackpad Aiming).
 // Trackpad and mouse movement each get their own sensitivity. Contacts come from the private
 // MultitouchSupport framework (loaded at run time; without it, the contact-based filters do
-// nothing). Events reach Minecraft's window through NSApplication.sendEvent, where a local event
-// monitor sees them first and may drop or rescale them.
+// nothing). The filter sits where the game takes events off the queue
+// (-[NSApplication nextEventMatchingMask:untilDate:inMode:dequeue:]): GLFW (1.21.1) and SDL (26.3)
+// both read pointer movement from the events they take there, SDL sometimes before dispatching
+// them, so a monitor on dispatch would be too late for it.
 #import <TargetConditionals.h>
 #if TARGET_OS_OSX
 #import <AppKit/AppKit.h>
@@ -21,6 +23,7 @@
 #include <atomic>
 #include <cmath>
 #include <dlfcn.h>
+#include <objc/runtime.h>
 #include <mutex>
 #include <unordered_map>
 #include "m189.h"
@@ -43,7 +46,8 @@ enum : int {
 std::atomic<int> g_cfg[P_COUNT];
 std::atomic<bool> g_grabbed{false};
 std::atomic<bool> g_debug{false};
-id g_monitor = nil;
+bool g_hooked = false;
+IMP g_nextEvent = nullptr;   // NSApplication's own nextEventMatchingMask:untilDate:inMode:dequeue:
 
 // ---- trackpad contacts (MultitouchSupport, its own thread) ----
 struct MTPoint { float x, y; };
@@ -172,7 +176,7 @@ NSEvent* rescale(NSEvent* e, double s, int kind) {
 
 // The filter itself (also called directly by tests): the event to dispatch, or nil to drop it.
 // sender: the event's device (CGEvent field 87), passed so tests can give one.
-extern "C" NSEvent* m189PointerFilter(NSEvent* e, int64_t sender) {
+extern "C" __attribute__((visibility("default"))) NSEvent* m189PointerFilter(NSEvent* e, int64_t sender) {
     if (!g_grabbed.load()) return e;
     int kind = classify(sender);
     double now = CACurrentMediaTime();
@@ -199,23 +203,59 @@ extern "C" NSEvent* m189PointerFilter(NSEvent* e, int64_t sender) {
     return rescale(e, g_cfg[P_TRACKPAD_SENS].load() / 100.0, TRACKPAD);
 }
 
+namespace {
+
+bool isMove(NSEvent* e) {
+    switch (e.type) {
+        case NSEventTypeMouseMoved:
+        case NSEventTypeLeftMouseDragged:
+        case NSEventTypeRightMouseDragged:
+        case NSEventTypeOtherMouseDragged: return true;
+        default: return false;
+    }
+}
+
+// The queue's next event, with pointer movement filtered: dropped movement is taken off the queue
+// and the next event returned instead (without waiting again).
+NSEvent* nextEvent(id self, SEL sel, NSEventMask mask, NSDate* until, NSRunLoopMode mode, BOOL dequeue) {
+    auto next = (NSEvent* (*)(id, SEL, NSEventMask, NSDate*, NSRunLoopMode, BOOL))g_nextEvent;
+    for (;;) {
+        NSEvent* e = next(self, sel, mask, until, mode, dequeue);
+        if (!e || !dequeue || !g_grabbed.load() || !isMove(e)) return e;
+        NSEvent* f = m189PointerFilter(e, CGEventGetIntegerValueField(e.CGEvent, (CGEventField)87));
+        if (f) return f;
+        until = [NSDate distantPast];
+    }
+}
+
+}  // namespace
+
 // Settings, in the order of the enum above. The first call starts the filter (main thread).
-extern "C" void m189PointerConfigure(const int32_t* v, int n) {
+extern "C" __attribute__((visibility("default"))) void m189PointerConfigure(const int32_t* v, int n) {
     for (int i = 0; i < P_COUNT && i < n; i++) g_cfg[i].store(v[i]);
     if (getenv("METAL189_POINTER_DEBUG")) g_debug.store(true);
-    if (g_monitor) return;
+    if (g_hooked) return;
+    g_hooked = true;
     startContacts();
-    NSEventMask mask = NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged | NSEventMaskRightMouseDragged | NSEventMaskOtherMouseDragged;
-    g_monitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent*(NSEvent* e) {
-        return m189PointerFilter(e, CGEventGetIntegerValueField(e.CGEvent, (CGEventField)87));
-    }];
+    Method m = class_getInstanceMethod([NSApplication class], @selector(nextEventMatchingMask:untilDate:inMode:dequeue:));
+    if (!m) {
+        m189::log("pointer: no event queue to filter");
+        return;
+    }
+    g_nextEvent = method_setImplementation(m, (IMP)nextEvent);
+    // an application subclass (SDL's) may override it: filter there too
+    Class app = NSApp ? object_getClass(NSApp) : nil;
+    if (app && app != [NSApplication class]) {
+        Method sub = class_getInstanceMethod(app, @selector(nextEventMatchingMask:untilDate:inMode:dequeue:));
+        if (sub && sub != m) m189::log("pointer: %s overrides the event queue (filtered through NSApplication's)", class_getName(app));
+    }
 }
 
 // Whether the game has the pointer (in game, not in a menu): the filter only acts then.
-extern "C" void m189PointerGrabbed(bool grabbed) { g_grabbed.store(grabbed); }
+extern "C" __attribute__((visibility("default"))) void m189PointerGrabbed(bool grabbed) { g_grabbed.store(grabbed); }
 
 // Calibration: {contacts touching now, largest contact now, largest since the last call, trackpad movements dropped}
-extern "C" void m189PointerStatus(float* out) {
+extern "C" __attribute__((visibility("default"))) void m189PointerStatus(float* out) {
     out[0] = (float)g_contacts.load();
     out[1] = g_largest.load();
     out[2] = g_maxSeen.exchange(0.f);

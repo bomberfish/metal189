@@ -21,6 +21,7 @@ public final class Eng {
     private static final ValueLayout A = ValueLayout.ADDRESS;
 
     private static MethodHandle init, rtSupported, rtAccelerated, setEnabled, setFeatures, setParam, setTuning, setTables, texture, setPbr, setGeometry;
+    private static MethodHandle pointerConfigure, pointerGrabbed, pointerStatus;
     private static MethodHandle sectionUpload, sectionSolid, sectionDelete, render, frameDone, rtRelease;
     private static boolean ok, tried;
 
@@ -44,6 +45,9 @@ public final class Eng {
             texture = Mtl.downcall("mh_texture", v(I, P), false);
             setPbr = Mtl.downcall("mh_set_pbr", v(I, I), false);
             setGeometry = Mtl.downcall("mh_set_geometry", v(P, J, A, I), true);
+            pointerConfigure = Mtl.downcall("m189PointerConfigure", v(A, I), true);
+            pointerGrabbed = Mtl.downcall("m189PointerGrabbed", v(ValueLayout.JAVA_BOOLEAN), false);
+            pointerStatus = Mtl.downcall("m189PointerStatus", v(A), true);
             sectionUpload = Mtl.downcall("mh_section_upload", v(I, I, P, J, I, I, I, I), false);
             sectionDelete = Mtl.downcall("mh_section_delete", v(I), false);
             sectionSolid = Mtl.downcall("mh_section_solid", v(I, P, I, I), false);
@@ -109,6 +113,24 @@ public final class Eng {
     }
 
     /** The material atlases (engine texture ids, 0: none); see metal189.world.PbrAtlas. */
+    /** The trackpad and mouse filter's settings (pointer.mm). The first call starts it (main thread). */
+    public static void pointerConfigure(int[] values) {
+        if (!ok) return;
+        try { pointerConfigure.invokeExact(MemorySegment.ofArray(values), values.length); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    /** Whether the game has the pointer this frame (in game, not in a menu): the filter acts only then. */
+    public static void pointerGrabbed(boolean grabbed) {
+        if (!ok) return;
+        try { pointerGrabbed.invokeExact(grabbed); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    /** {contacts touching, largest contact now, largest since the last call, trackpad movements ignored} */
+    public static void pointerStatus(float[] out) {
+        if (!ok) return;
+        try { pointerStatus.invokeExact(MemorySegment.ofArray(out)); } catch (Throwable t) { throw rethrow(t); }
+    }
+
     /** This frame's moving geometry (Geometry): format-9001 vertices at `data`, draws of 5 ints. Before render. */
     public static void setGeometry(long data, long bytes, int[] draws, int count) {
         try { setGeometry.invokeExact(data, bytes, MemorySegment.ofArray(draws), count); } catch (Throwable t) { throw rethrow(t); }

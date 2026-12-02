@@ -11,6 +11,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class MinecraftMixin {
     @Inject(method = "runTick", at = @At("HEAD"))
     private void metal189$frame(boolean advanceGameTime, CallbackInfo ci) {
+        Minecraft mc = (Minecraft) (Object) this;
+        metal189.engine.Eng.pointerGrabbed(mc.mouseHandler.isMouseGrabbed() && mc.gui.screen() == null);
         TestDriver.frame((Minecraft) (Object) this);
     }
 
