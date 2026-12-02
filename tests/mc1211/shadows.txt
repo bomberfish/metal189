@@ -1,0 +1,21 @@
+# Cached shadows and sky: trees, water and the sky at noon, then after the sun moved (the caches redraw)
+sleep 2
+config shaders true
+world shadows 1234567 default
+waitWorld
+fly
+cmd /gamerule doDaylightCycle false
+cmd /gamerule doMobSpawning false
+cmd /weather clear
+cmd /time set 4000
+cmd /tp @p 12 75 6 -60 30
+hud off
+sleep 30
+capture morning
+cmd /time set 11000
+sleep 3
+capture evening
+cmd /weather rain
+sleep 6
+capture rain
+quit

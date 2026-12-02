@@ -13,6 +13,7 @@
 #import "voxels.h"
 #import "commands.h"
 #import "m4.h"
+#import "gpu_profiler.h"
 #include <vector>
 
 #define EXPORT extern "C" __attribute__((visibility("default")))
@@ -225,6 +226,7 @@ EXPORT void* mh_render(void* frame, void* colorPtr, void* mcDepthPtr, const void
         engineHostedFrame();
         M4Cmd* cmd = m4::wrap(BORROW(id<MTL4CommandBuffer>, mb_frame_command_buffer(frame)));
         cmd.label = @"metal189 world";
+        profBeginFrame(cmd);
         encodePendingResourceWork(cmd);
 
         AdvWorld w;
@@ -277,6 +279,7 @@ EXPORT void* mh_render(void* frame, void* colorPtr, void* mcDepthPtr, const void
         [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [e endEncoding];
 
+        profEndFrame(cmd);
         m4::finish(cmd);
         return (void*)CFBridgingRetain(cmd);
     }

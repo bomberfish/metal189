@@ -526,6 +526,7 @@ void endFrame(const uint8_t* cmds, size_t len) {
             if (n >= every) { if (g_optGpuStats || g_optSerialGpu) log("gpu frame time avg %.3f ms", acc / n); acc = 0; n = 0; }
             dispatch_semaphore_signal(sem);
         }];
+        profEndFrame(cb);
         [cb commit];
         // benchmarking: one frame on the GPU at a time, so its GPU time is its own
         if (g_optSerialGpu) [cb waitUntilCompleted];

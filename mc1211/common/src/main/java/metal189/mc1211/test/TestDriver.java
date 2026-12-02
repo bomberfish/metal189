@@ -72,7 +72,8 @@ public final class TestDriver {
             fpsFrames++;
             double t = (System.nanoTime() - fpsStart) / 1e9;
             if (t < fpsSeconds) return;
-            Metal189.LOG.info(String.format(Locale.ROOT, "metal189 test: fps %.1f (%d frames in %.1f s)", fpsFrames / t, fpsFrames, t));
+            double gpu = metal189.mc1211.world.WorldRender.gpuFrames > 0 ? metal189.mc1211.world.WorldRender.gpuSum / metal189.mc1211.world.WorldRender.gpuFrames : 0;
+            Metal189.LOG.info(String.format(Locale.ROOT, "metal189 test: fps %.1f (%d frames in %.1f s), gpu %.2f ms", fpsFrames / t, fpsFrames, t, gpu));
             fpsStart = 0;
         }
         if (worldPending && !driveWorldCreation(mc)) return;
@@ -218,6 +219,8 @@ public final class TestDriver {
                 fpsSeconds = Double.parseDouble(a[1]);
                 fpsFrames = 0;
                 fpsStart = System.nanoTime();
+                metal189.mc1211.world.WorldRender.gpuSum = 0;
+                metal189.mc1211.world.WorldRender.gpuFrames = 0;
                 return false;
             }
             case "quit" -> {

@@ -6,6 +6,8 @@ namespace m189 {
 
 // Starts a profiled frame (call once per command buffer before adding passes).
 void profBeginFrame(M4Cmd* cb);
+// The frame's last timestamp (before it is committed).
+void profEndFrame(M4Cmd* cb);
 // Attaches timestamp sampling for a named pass to a pass descriptor. Fullscreen passes
 // time their fragment stage only (their vertex stage starts early and would include
 // waiting on the previous pass).

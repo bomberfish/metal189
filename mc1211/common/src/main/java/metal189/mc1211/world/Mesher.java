@@ -47,13 +47,25 @@ public final class Mesher {
 
     /** A new level, reloaded resources or the engine switched on: everything is meshed again. */
     public static void reset() {
+        statReset++;
         BUILT.clear();
         DIRTY.clear();
         Terrain.clear();
     }
 
     /** ClientLevel.setSectionDirtyWithNeighbors: the section and its 26 neighbours changed (light updates too). */
+    // -Dmetal189.profile: what is meshed (first time, again after a change) and why it changed
+    public static int statNew, statAgain, statDirtyNeighbours, statDirtyBlock, statUnloaded, statFar, statReset;
+
+    public static String stats() {
+        String s = String.format("meshed %d new, %d again; dirtied %d by section (light/neighbours), %d by block; forgotten: %d unloaded, %d far; %d resets",
+            statNew, statAgain, statDirtyNeighbours, statDirtyBlock, statUnloaded, statFar, statReset);
+        statNew = statAgain = statDirtyNeighbours = statDirtyBlock = statUnloaded = statFar = statReset = 0;
+        return s;
+    }
+
     public static void dirtyWithNeighbors(int x, int y, int z) {
+        statDirtyNeighbours++;
         for (int dx = -1; dx <= 1; dx++)
             for (int dy = -1; dy <= 1; dy++)
                 for (int dz = -1; dz <= 1; dz++) dirty(SectionPos.asLong(x + dx, y + dy, z + dz));
@@ -61,6 +73,7 @@ public final class Mesher {
 
     /** A block changed: its section, and the neighbouring ones it touches. */
     public static void dirtyBlock(BlockPos p) {
+        statDirtyBlock++;
         int x = p.getX(), y = p.getY(), z = p.getZ();
         for (int dx = -1; dx <= 1; dx++)
             for (int dy = -1; dy <= 1; dy++)
@@ -77,7 +90,10 @@ public final class Mesher {
     public static void unloadChunk(ChunkPos c) {
         ClientLevel lvl = level;
         if (lvl == null) return;
-        for (int sy = lvl.getMinSection(); sy < lvl.getMaxSection(); sy++) forget(SectionPos.asLong(c.x, sy, c.z));
+        for (int sy = lvl.getMinSection(); sy < lvl.getMaxSection(); sy++) {
+            if (BUILT.contains(SectionPos.asLong(c.x, sy, c.z))) statUnloaded++;
+            forget(SectionPos.asLong(c.x, sy, c.z));
+        }
     }
 
     private static void forget(long pos) {
@@ -115,6 +131,7 @@ public final class Mesher {
             for (long p : BUILT) {
                 if (Math.max(Math.abs(SectionPos.x(p) - cx), Math.abs(SectionPos.z(p) - cz)) > r + 1) far.add(p);
             }
+            statFar += far.size();
             for (long p : far) forget(p);
         }
         int budget = MAX_IN_FLIGHT - IN_FLIGHT.size();
@@ -149,7 +166,8 @@ public final class Mesher {
     }
 
     private static void start(ClientLevel lvl, RenderRegionCache cache, long pos, Vec3 cam) {
-        BUILT.add(pos);
+        if (BUILT.add(pos)) statNew++;
+        else statAgain++;
         DIRTY.remove(pos);
         SectionPos sp = SectionPos.of(pos);
         RenderChunkRegion region = cache.createRegion(lvl, sp);

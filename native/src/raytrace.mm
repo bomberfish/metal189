@@ -264,6 +264,22 @@ bool rtPrepare(M4Cmd* cb, double camX, double camY, double camZ, float radius, R
         g_queue.swap(rest);
     }
     if (!jobs.empty()) g_sceneDirty = true;
+    {   // METAL189_GPU_PROFILE: how much is (re)built
+        static int frames = 0, builds = 0, tlases = 0, prof = -1;
+        static uint64_t tris = 0;
+        if (prof < 0) { const char* e = getenv("METAL189_GPU_PROFILE"); prof = e && *e == '1'; }
+        if (prof) {
+            builds += (int)jobs.size();
+            for (Job& j : jobs) for (id<MTLBuffer> v : j.verts) if (v) tris += v.length / 28 / 2;
+            if (g_sceneDirty || g_cur < 0) tlases++;
+            if (++frames == 300) {
+                log("rt: %d section BLAS builds (%llu triangles), %d TLAS builds in 300 frames; %zu sections queued", builds,
+                    (unsigned long long)tris, tlases, g_queue.size());
+                frames = builds = tlases = 0;
+                tris = 0;
+            }
+        }
+    }
     // sections rebuilt this frame switch to their new BLAS (built before the TLAS below)
     for (Job& j : jobs) {
         RtSection& r = g_rt[j.sid];

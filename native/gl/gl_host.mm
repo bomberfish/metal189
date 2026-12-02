@@ -16,6 +16,7 @@
 #import "voxels.h"
 #import "commands.h"
 #import "m4.h"
+#import "gpu_profiler.h"
 #import <IOSurface/IOSurface.h>
 #import <OpenGL/OpenGL.h>
 #import <OpenGL/CGLIOSurface.h>
@@ -527,6 +528,7 @@ JNI(jboolean, render)(JNIEnv* env, jclass, jobject envBuf, jintArray idsArr, jfl
         engineHostedFrame();
         M4Cmd* cmd = [m4::mainQueue() commandBuffer];
         cmd.label = @"metal189 world";
+        profBeginFrame(cmd);
         encodePendingResourceWork(cmd);
         // METAL189_DEBUG_RACE=1: the surface starts each frame magenta, so GL reading it before
         // the engine finished writing it shows on screen (tests of the GL/Metal ordering)
@@ -592,6 +594,7 @@ JNI(jboolean, render)(JNIEnv* env, jclass, jobject envBuf, jintArray idsArr, jfl
         [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [e endEncoding];
 
+        profEndFrame(cmd);
         double t1 = CACurrentMediaTime();
         dispatch_semaphore_t sem = g_inflight;
         [cmd addCompletedHandler:^(M4Cmd* b) {

@@ -129,6 +129,11 @@ public final class WorldRender {
         drawn = Natives.render(ENV, ids, offsets, count, AtlasMirror.ATLAS_ID, SAMPLERS, FOG, target.width, target.height);
         long t5 = System.nanoTime();
         drawn = drawn && Natives.composite();
+        if (drawn) {   // GPU time of the engine's frames (the test driver's fps command reports it)
+            Natives.frameTimes(GPU_NOW);
+            gpuSum += GPU_NOW[0];
+            gpuFrames++;
+        }
         long t6 = System.nanoTime();
         if (PROFILE) profile(t1 - t0, t2 - t1, t4 - t3, t5 - t4, t6 - t5, count, target.width, target.height, t0 - frameHead);
     }
@@ -137,6 +142,9 @@ public final class WorldRender {
     private static final boolean PROFILE = Boolean.getBoolean("metal189.profile");
     private static final double[] SUM = new double[12];
     private static final double[] GPU = new double[3];
+    private static final double[] GPU_NOW = new double[3];
+    public static double gpuSum;
+    public static int gpuFrames;
     private static long profileStart, lastFrame;
     private static int profileFrames;
 
@@ -156,6 +164,7 @@ public final class WorldRender {
                 + "engine %.2f (encode %.2f, GPU %.2f, waiting %.2f), composite %.2f ms; level rendering before the terrain %.2f ms",
             w, h, SUM[9] / n, SUM[8] / n, 1000.0 / Math.max(SUM[8] / n, 1e-3), SUM[0] / n, SUM[1] / n, SUM[2] / n, SUM[3] / n, SUM[6] / n,
             SUM[5] / n, SUM[7] / n, SUM[4] / n, SUM[10] / n));
+        metal189.mc1211.Metal189.LOG.info("metal189 profile: in 5 s, " + Mesher.stats());
         java.util.Arrays.fill(SUM, 0);
         profileFrames = 0;
         profileStart = now;

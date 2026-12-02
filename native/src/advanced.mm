@@ -105,6 +105,13 @@ struct State {
     bool blockHistory = false;
     // terrain shadow cache (see the shadow pass)
     id<MTLTexture> shadowTerrainMap = nil;
+    id<MTLTexture> shadowStaticMap = nil;   // the solid layer's part (never waves): drawn only when the terrain or the sun changes
+    double shadowWaveAt = 0.0;              // when the waving layers were last drawn
+    double shadowNearX = 0.0, shadowNearZ = 0.0;   // the camera at the last full refresh: foliage near it waves
+    bool waterShadowValid = false;                 // the water shadow map matches the terrain's (redrawn with it)
+    simd_float4 skyLutKey = simd_make_float4(0, -2, 0, 0);   // the sun, rain and sky style the sky LUT was made for
+    double skyLutAt = -1e9;
+    float skyLutSunW = -1.0f, skyLutStyle = -1.0f;
     bool shadowCacheValid = false;
     simd_float3 shadowSun = {0, 0, 0};
     double shadowRc = 0, shadowUc = 0, shadowFc = 0;
@@ -547,6 +554,7 @@ void ensureWaterShadow(int res) {
     S.waterShadow = [device() newTextureWithDescriptor:d];
     S.waterShadow.label = @"water shadow";
     S.waterShadowRes = res;
+    S.waterShadowValid = false;
 }
 
 void ensureGlassShadow(int res) {
@@ -570,6 +578,8 @@ void ensureShadowMap(int res) {
     S.shadowMap = [device() newTextureWithDescriptor:d];
     S.shadowTerrainMap = [device() newTextureWithDescriptor:d];   // the terrain's part, kept between frames
     S.shadowTerrainMap.label = @"shadow terrain";
+    S.shadowStaticMap = [device() newTextureWithDescriptor:d];
+    S.shadowStaticMap.label = @"shadow solid terrain";
     S.shadowRes = res;
     S.shadowCacheValid = false;
 }
@@ -895,19 +905,23 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
     static_assert(sizeof fr.tune == sizeof g_tuning, "tuning block size");
     memcpy(fr.tune, g_tuning, sizeof fr.tune);
     int shadowRes = g_shadowRes;
-    // The terrain's shadows are kept between frames (S.shadowTerrainMap) and drawn again only when
-    // what they depend on changes: the sun's direction (beyond a hundredth of a degree), the
-    // map's centre (it follows the camera in 8-block steps; the map reaches 8 blocks further),
-    // sections (at most 10 times a second) or waving foliage (30 times a second). Entities are
-    // drawn over a copy every frame.
-    bool shadowRefresh = false;
+    // The terrain's shadows are kept between frames and drawn again only when what they depend on
+    // changes: the sun's direction (beyond 0.03 degrees: a fraction of a texel at the map's edge),
+    // the map's centre (it follows the camera in 8-block steps; the map reaches 8 blocks further)
+    // or sections (at most 10 times a second); the solid layer then goes to S.shadowStaticMap. The
+    // cutout layers (leaves, plants) are drawn over a copy of it into S.shadowTerrainMap, also 30
+    // times a second when foliage waves, without the solid layer again. Only foliage within
+    // kWaveShadowReach of the camera (where it was at the last full refresh) is drawn that often;
+    // farther foliage, whose sway no one could see in its shadow, goes into the solid map.
+    // Entities are drawn over a copy of that every frame.
+    bool shadowRefresh = false, shadowFull = false;
     bool terrainInMap = !(features & ADV_RT_SHADOW) || (features & ADV_VOLUMETRIC);   // (RT shadows: the map holds entities)
     float shadowMapRadius = shadowRadius + 8.0f;
     if (features & ADV_SHADOWS) {
         ensureShadowMap(shadowRes);
         simd_float3 lightDir = day > 0.001f ? sun : -sun;
         double now = CACurrentMediaTime();
-        bool sunMoved = !S.shadowCacheValid || simd_dot(lightDir, S.shadowSun) < 0.99999998f;
+        bool sunMoved = !S.shadowCacheValid || simd_dot(lightDir, S.shadowSun) < 0.99999986f;
         simd_float3 sunUsed = sunMoved ? lightDir : S.shadowSun;
         simd_float3 right, u, fwd;
         shadowBasis(sunUsed, right, u, fwd);
@@ -917,10 +931,14 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
         double step = std::max(texel, std::round(8.0 / texel) * texel);   // whole texels, so shadows do not shimmer
         bool recentre = sunMoved || fabs(pr - S.shadowRc) > step || fabs(pu - S.shadowUc) > step || fabs(pf - S.shadowFc) > 8.0;
         uint64_t gen = sectionsGeneration();
-        shadowRefresh = recentre || S.shadowCacheRadius != shadowMapRadius || S.shadowTerrainIn != terrainInMap ||
-                        (gen != S.shadowGen && now - S.shadowAt >= 0.1) || (g_waving && terrainInMap && now - S.shadowAt >= 1.0 / 30.0) ||
-                        S.shadowWaving != g_waving;
-        if (shadowRefresh) {
+        shadowFull = recentre || S.shadowCacheRadius != shadowMapRadius || S.shadowTerrainIn != terrainInMap ||
+                     (gen != S.shadowGen && now - S.shadowAt >= 0.1) || S.shadowWaving != g_waving;
+        // waving foliage's shadows move by about a texel: 15 updates a second are plenty
+        shadowRefresh = shadowFull || (g_waving && terrainInMap && now - S.shadowWaveAt >= 1.0 / 15.0);
+        if (shadowRefresh) S.shadowWaveAt = now;
+        if (shadowFull) {
+            S.shadowNearX = ax;
+            S.shadowNearZ = az;
             if (recentre) {
                 S.shadowRc = std::floor(pr / step) * step;
                 S.shadowUc = std::floor(pu / step) * step;
@@ -940,29 +958,11 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
     }
 
     // ---- shadow pass ----
+    // the shadow map lighting reads: the terrain's (kept between frames) when no entity or moving
+    // geometry casts shadows this frame, else a copy of it with them drawn over (S.shadowMap)
+    id<MTLTexture> shadowTex = S.shadowMap;
     if (features & ADV_SHADOWS) {
-        MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
-        rp.depthAttachment.texture = shadowRefresh ? S.shadowTerrainMap : S.shadowMap;
-        rp.depthAttachment.loadAction = shadowRefresh ? MTLLoadActionClear : MTLLoadActionLoad;
-        rp.depthAttachment.clearDepth = 1.0;
-        rp.depthAttachment.storeAction = MTLStoreActionStore;
-        if (!shadowRefresh) {
-            // the kept terrain shadows, for this frame's entities to be drawn over
-            M4Compute* bc = [cb blitCommandEncoder];
-            bc.label = @"shadow terrain copy";
-            [bc copyFromTexture:S.shadowTerrainMap toTexture:S.shadowMap];
-            [bc endEncoding];
-        }
-        profRender(rp, "shadow");
-        M4Render* e = [cb renderCommandEncoderWithDescriptor:rp];
-        e.label = shadowRefresh ? @"shadow terrain" : @"shadow";
-        [e setDepthStencilState:S.depthWrite];
-        [e setCullMode:MTLCullModeNone];
-        [e setDepthBias:1.0f slopeScale:1.5f clamp:0.01f];
-        [e setVertexBytes:&fr length:sizeof fr atIndex:1];
-        [e setVertexBuffer:g_materials offset:0 atIndex:5];
         TexEntry* atlas = texture(w.atlasTex);
-        if (atlas && atlas->tex) [e setFragmentTexture:atlas->tex atIndex:0];
         // Every loaded section near the camera casts shadows, not just the visible ones
         // (with ray-traced shadows the map only holds dynamic geometry).
         // Sections are culled against the shadow map's box itself (its footprint stretches
@@ -978,45 +978,115 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
             return false;
         };
         float cullReach = shadowMapRadius * 4.0f + 32.0f;   // bounds the box footprint even near the horizon
-        for (int layer = 0; layer < (terrainInMap && shadowRefresh ? 3 : 0); layer++) {
-            bool alpha = layer > 0;
-            [e setRenderPipelineState:S.shadowTerrain[(alpha ? 1 : 0) | (g_waving ? 2 : 0)]];
-            const uint32_t* sp = w.layerSampler[layer];
-            [e setFragmentSamplerState:samplerFor((int)sp[0], (int)sp[1], (int)sp[2], (int)sp[3], (int)sp[4],
-                                                  *(const float*)&sp[5], *(const float*)&sp[6], *(const float*)&sp[7]) atIndex:0];
-            for (const auto& kv : allSections()) {
-                const Section* s = &kv.second;
-                if (!s->layers[layer]) continue;
-                float tx = (float)(s->ox - camX), ty = (float)(s->oy - camY), tz = (float)(s->oz - camZ);
-                if (fabsf(tx + 8) > cullReach || fabsf(tz + 8) > cullReach) continue;   // cheap reject first
-                if (outsideShadowBox(tx, ty, tz)) continue;
-                simd_float4 off = simd_make_float4(tx, ty, tz, 0);
-                [e setVertexBytes:&off length:sizeof off atIndex:4];
-                [e setVertexBuffer:s->layers[layer] offset:0 atIndex:0];
-                uint32_t quads = s->vertices[layer] / 4;
-                [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:quads * 6 indexType:MTLIndexTypeUInt32
-                             indexBuffer:quadIndices(quads) indexBufferOffset:0];
-            }
-        }
-        if (shadowRefresh) {
-            // the terrain is kept; this frame's entities go over a copy
-            [e endEncoding];
-            M4Compute* bc = [cb blitCommandEncoder];
-            bc.label = @"shadow terrain copy";
-            [bc copyFromTexture:S.shadowTerrainMap toTexture:S.shadowMap];
-            [bc endEncoding];
-            MTLRenderPassDescriptor* ep = [MTLRenderPassDescriptor renderPassDescriptor];
-            ep.depthAttachment.texture = S.shadowMap;
-            ep.depthAttachment.loadAction = MTLLoadActionLoad;
-            ep.depthAttachment.storeAction = MTLStoreActionStore;
-            e = [cb renderCommandEncoderWithDescriptor:ep];
-            e.label = @"shadow";
+        auto shadowEncoder = [&](id<MTLTexture> target, bool clear, const char* name) {
+            MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
+            rp.depthAttachment.texture = target;
+            rp.depthAttachment.loadAction = clear ? MTLLoadActionClear : MTLLoadActionLoad;
+            rp.depthAttachment.clearDepth = 1.0;
+            rp.depthAttachment.storeAction = MTLStoreActionStore;
+            profRender(rp, name);
+            M4Render* e = [cb renderCommandEncoderWithDescriptor:rp];
+            e.label = [NSString stringWithUTF8String:name];
             [e setDepthStencilState:S.depthWrite];
             [e setCullMode:MTLCullModeNone];
             [e setDepthBias:1.0f slopeScale:1.5f clamp:0.01f];
             [e setVertexBytes:&fr length:sizeof fr atIndex:1];
             [e setVertexBuffer:g_materials offset:0 atIndex:5];
+            if (atlas && atlas->tex) [e setFragmentTexture:atlas->tex atIndex:0];
+            return e;
+        };
+        // the terrain's layers [l0, l1) into an open shadow encoder; reach: the cutout layers only
+        // nearer than it to the last full refresh's camera (> 0), only farther (< 0), or all (0)
+        constexpr float kWaveShadowReach = 32.0f;
+        auto drawTerrain = [&](M4Render* e, int l0, int l1, float reach) {
+            for (int layer = l0; layer < l1; layer++) {
+                bool alpha = layer > 0;
+                [e setRenderPipelineState:S.shadowTerrain[(alpha ? 1 : 0) | (g_waving ? 2 : 0)]];
+                const uint32_t* sp = w.layerSampler[layer];
+                [e setFragmentSamplerState:samplerFor((int)sp[0], (int)sp[1], (int)sp[2], (int)sp[3], (int)sp[4],
+                                                      *(const float*)&sp[5], *(const float*)&sp[6], *(const float*)&sp[7]) atIndex:0];
+                for (const auto& kv : allSections()) {
+                    const Section* s = &kv.second;
+                    if (!s->layers[layer]) continue;
+                    float tx = (float)(s->ox - camX), ty = (float)(s->oy - camY), tz = (float)(s->oz - camZ);
+                    if (fabsf(tx + 8) > cullReach || fabsf(tz + 8) > cullReach) continue;   // cheap reject first
+                    if (outsideShadowBox(tx, ty, tz)) continue;
+                    if (layer > 0 && reach != 0.0f) {
+                        float d = (float)std::max(fabs(s->ox + 8 - S.shadowNearX), fabs(s->oz + 8 - S.shadowNearZ));
+                        if ((reach > 0.0f) != (d <= fabsf(reach) + 8.0f)) continue;
+                    }
+                    simd_float4 off = simd_make_float4(tx, ty, tz, 0);
+                    [e setVertexBytes:&off length:sizeof off atIndex:4];
+                    [e setVertexBuffer:s->layers[layer] offset:0 atIndex:0];
+                    uint32_t quads = s->vertices[layer] / 4;
+                    [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:quads * 6 indexType:MTLIndexTypeUInt32
+                                 indexBuffer:quadIndices(quads) indexBufferOffset:0];
+                }
+            }
+        };
+        auto copyMap = [&](id<MTLTexture> from, id<MTLTexture> to, NSString* label) {
+            M4Compute* bc = [cb blitCommandEncoder];
+            bc.label = label;
+            [bc copyFromTexture:from toTexture:to];
+            [bc endEncoding];
+        };
+        if (shadowRefresh && terrainInMap) {
+            if (shadowFull) {   // only when the terrain or the sun changed: all but the foliage that waves
+                M4Render* e = shadowEncoder(S.shadowStaticMap, true, "shadow solid");
+                drawTerrain(e, 0, 3, g_waving ? -kWaveShadowReach : 0.0f);
+                [e endEncoding];
+            }
+            if (shadowFull || !g_waving) copyMap(S.shadowStaticMap, S.shadowTerrainMap, @"shadow solid copy");
+            else {
+                // the waving foliage is drawn again over the solid map: only the part of the map
+                // it can reach is restored (its sections' boxes, projected, with a block of margin)
+                float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
+                for (const auto& kv : allSections()) {
+                    const Section* sec = &kv.second;
+                    if (!sec->layers[1] && !sec->layers[2]) continue;
+                    float d = (float)std::max(fabs(sec->ox + 8 - S.shadowNearX), fabs(sec->oz + 8 - S.shadowNearZ));
+                    if (d > kWaveShadowReach + 8.0f) continue;
+                    float tx = (float)(sec->ox - camX), ty = (float)(sec->oy - camY), tz = (float)(sec->oz - camZ);
+                    for (int c = 0; c < 8; c++) {
+                        float px = tx + ((c & 1) ? 17.0f : -1.0f), py = ty + ((c & 2) ? 17.0f : -1.0f), pz = tz + ((c & 4) ? 17.0f : -1.0f);
+                        for (int r = 0; r < 2; r++) {
+                            float v = SM.columns[0][r] * px + SM.columns[1][r] * py + SM.columns[2][r] * pz + SM.columns[3][r];
+                            lo[r] = std::min(lo[r], v);
+                            hi[r] = std::max(hi[r], v);
+                        }
+                    }
+                }
+                if (hi[0] >= lo[0]) {
+                    int res = (int)S.shadowTerrainMap.width;
+                    int x0 = std::clamp((int)std::floor((lo[0] * 0.5f + 0.5f) * res) - 2, 0, res);
+                    int x1 = std::clamp((int)std::ceil((hi[0] * 0.5f + 0.5f) * res) + 2, 0, res);
+                    int y0 = std::clamp((int)std::floor((0.5f - hi[1] * 0.5f) * res) - 2, 0, res);   // texture rows run down
+                    int y1 = std::clamp((int)std::ceil((0.5f - lo[1] * 0.5f) * res) + 2, 0, res);
+                    if (x1 > x0 && y1 > y0) {
+                        M4Compute* bc = [cb blitCommandEncoder];
+                        bc.label = @"shadow solid copy (waving area)";
+                        [bc copyFromTexture:S.shadowStaticMap sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(x0, y0, 0)
+                                 sourceSize:MTLSizeMake(x1 - x0, y1 - y0, 1) toTexture:S.shadowTerrainMap destinationSlice:0
+                           destinationLevel:0 destinationOrigin:MTLOriginMake(x0, y0, 0)];
+                        [bc endEncoding];
+                    }
+                }
+            }
+            if (g_waving) {
+                M4Render* e = shadowEncoder(S.shadowTerrainMap, false, "shadow waving");
+                drawTerrain(e, 1, 3, kWaveShadowReach);
+                [e endEncoding];
+            }
+        } else if (shadowRefresh) {   // ray-traced terrain shadows: the map holds entities only
+            M4Render* e = shadowEncoder(S.shadowTerrainMap, true, "shadow clear");
+            [e endEncoding];
         }
+        // this frame's entities over a copy of the terrain's shadows (none: the terrain's map as it is)
+        bool casters = false;
+        for (const AdvGeometry& g : w.geometry) if (g.prim == 7 && layout(g.format)) casters = true;
+        shadowTex = casters ? S.shadowMap : S.shadowTerrainMap;
+        if (casters) copyMap(S.shadowTerrainMap, S.shadowMap, @"shadow terrain copy");
+        M4Render* e = casters ? shadowEncoder(S.shadowMap, false, "shadow entities") : nil;
         // captured opaque geometry (entities, block entities)
         for (const AdvGeometry& g : w.geometry) {
             const VertexLayout* L = layout(g.format);
@@ -1046,6 +1116,14 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
         // ---- water shadow map: how deep under water (along the light) everything is ----
         if ((features & ADV_WATER) && S.shadowWater) {
             ensureWaterShadow(std::max(512, shadowRes / 2));
+        }
+        if (!(features & ADV_WATER)) S.waterShadowValid = false;
+        // (kept like the terrain's: water does not move in it; drawn again with a full refresh)
+        if ((features & ADV_WATER) && S.shadowWater && S.waterShadowValid && !shadowFull) {
+            features |= ADV_WATER_SHADOW;
+            fr.flags.x = features;
+        } else if ((features & ADV_WATER) && S.shadowWater) {
+            S.waterShadowValid = true;
             MTLRenderPassDescriptor* wp = [MTLRenderPassDescriptor renderPassDescriptor];
             wp.depthAttachment.texture = S.waterShadow;
             wp.depthAttachment.loadAction = MTLLoadActionClear;
@@ -1247,8 +1325,19 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
         [e endEncoding];
     }
 
-    // ---- sky-view LUT (+ mips used as ambient irradiance) ----
-    {
+    constexpr int kStyleTuneX = 19 * 4;   // STYLE_TUNE.x (style.h): the painted sky
+    // ---- sky-view LUT (+ mips used as ambient irradiance): made again when the sun has moved
+    // (0.05 degrees), the rain or the sky style changed, and at least every 2 seconds ----
+    simd_float4 lutKey = simd_make_float4(fr.sunDirWorld.x, fr.sunDirWorld.y, fr.sunDirWorld.z, fr.params.y);
+    double lutNow = CACurrentMediaTime();
+    bool lutStale = simd_dot(lutKey.xyz, S.skyLutKey.xyz) < 0.99999962f || fabsf(lutKey.w - S.skyLutKey.w) > 0.004f ||
+                    fabsf(fr.sunDirWorld.w - S.skyLutSunW) > 0.004f || g_tuning[kStyleTuneX] != S.skyLutStyle || lutNow - S.skyLutAt > 2.0;
+    if (lutStale) {
+        S.skyLutKey = lutKey;
+        S.skyLutSunW = fr.sunDirWorld.w;
+        S.skyLutStyle = g_tuning[kStyleTuneX];
+        S.skyLutAt = lutNow;
+
         MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
         rp.colorAttachments[0].texture = S.skyLut;
         rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
@@ -1348,7 +1437,7 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
             bindEntities(e);
         } else {
             [e setFragmentTexture:S.t.light atIndex:3];
-            [e setFragmentTexture:(features & ADV_SHADOWS) ? S.shadowMap : depth atIndex:4];
+            [e setFragmentTexture:(features & ADV_SHADOWS) ? shadowTex : depth atIndex:4];
             [e setFragmentSamplerState:S.shadowCmp atIndex:0];
             [e setFragmentTexture:vox.tex atIndex:16];
             [e setFragmentTexture:vox.occ atIndex:18];
@@ -1595,7 +1684,7 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
         [e setFragmentTexture:S.t.normal atIndex:1];
         [e setFragmentTexture:S.t.light atIndex:2];
         [e setFragmentTexture:depth atIndex:3];
-        [e setFragmentTexture:(features & ADV_SHADOWS) ? S.shadowMap : depth atIndex:4];
+        [e setFragmentTexture:(features & ADV_SHADOWS) ? shadowTex : depth atIndex:4];
         [e setFragmentTexture:S.skyLut atIndex:5];
         [e setFragmentSamplerState:S.shadowCmp atIndex:0];
         [e setFragmentSamplerState:S.linearClamp atIndex:1];
@@ -1696,7 +1785,7 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
         [e setVertexBytes:&fr length:sizeof fr atIndex:1];
         [e setFragmentBytes:&fr length:sizeof fr atIndex:1];
         [e setVertexBuffer:g_materials offset:0 atIndex:5];
-        [e setFragmentTexture:(features & ADV_SHADOWS) ? S.shadowMap : depth atIndex:4];
+        [e setFragmentTexture:(features & ADV_SHADOWS) ? shadowTex : depth atIndex:4];
         [e setFragmentSamplerState:S.shadowCmp atIndex:1];
         [e setFragmentTexture:S.skyLut atIndex:5];
         [e setFragmentSamplerState:S.linearClamp atIndex:2];
@@ -1751,7 +1840,7 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
         [e setFragmentBytes:&fr length:sizeof fr atIndex:1];
         [e setFragmentTexture:depth atIndex:0];
         [e setFragmentTexture:S.t.linZ atIndex:1];
-        [e setFragmentTexture:S.shadowMap atIndex:2];
+        [e setFragmentTexture:shadowTex atIndex:2];
         [e setFragmentTexture:S.cloudNoise atIndex:3];
         [e setFragmentTexture:(features & ADV_GLASS_SHADOW) ? S.glassDepth : S.t.linZ atIndex:4];
         [e setFragmentTexture:(features & ADV_GLASS_SHADOW) ? S.glassColor : S.t.linZ atIndex:5];
@@ -1955,7 +2044,7 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
             dd.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
             S.dummyDepth = [device() newTextureWithDescriptor:dd];
         }
-        S.lit.shadowMap = (features & ADV_SHADOWS) && S.shadowMap ? S.shadowMap : S.dummyDepth;
+        S.lit.shadowMap = (features & ADV_SHADOWS) && shadowTex ? shadowTex : S.dummyDepth;
         S.lit.skyLut = S.skyLut;
         S.lit.exposure = S.exposureState;
         S.lit.shadowCmp = S.shadowCmp;
