@@ -1,0 +1,24 @@
+# Rain ripples on water: Pixelated Waves at 16 and 8 per block (rings on the wave pixel grid), then smooth
+sleep 2
+config shaders true
+world rainpixel 42 flat
+waitWorld
+fly
+cmd /gamerule advance_time false
+cmd /gamerule spawn_mobs false
+cmd /time set 6000
+cmd /fill -12 -63 -4 12 -61 20 minecraft:water
+cmd /weather rain
+cmd /tp @p 0 -59.2 -3 0 22
+hud off
+sleep 10
+config waterWavePixels 16
+sleep 3
+capture px16
+config waterWavePixels 8
+sleep 3
+capture px8
+config waterWavePixels 0
+sleep 3
+capture smooth
+quit

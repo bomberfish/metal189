@@ -3248,6 +3248,49 @@ static float2 rainRipples(float2 p, float t) {
     return slope * 0.12;
 }
 
+// Rain ripples with Pixelated Waves (`steps` wave pixels per block): drops on the same cells
+// and timing, fewer and landing on pixel centres, and each ring a band of raised wave pixels about two
+// wide (with a fainter one three pixels behind it), seen at pixel centres. A pixel's tilt is
+// the height difference to its neighbouring pixels, so a ring is crisp: lit on one edge,
+// shaded on the other, the same at any pixel size. A grid whose rings would span only a few
+// pixels (the fine one at 8 per block) fades out rather than turning to specks.
+static float2 rainRipplesPixel(float2 p, float t, float steps) {
+    p = (floor(p * steps) + 0.5) / steps;
+    float px = 1.0 / steps;
+    float4 H = float4(0.0);   // heights at the pixels +x, -x, +z, -z
+    for (int layer = 0; layer < 2; layer++) {
+        float scale = layer == 0 ? 1.25 : 2.3;
+        float pw = scale * px;                                          // a pixel, in cells
+        float weight = saturate((0.85 / pw - 3.0) / 3.0);
+        if (weight <= 0.0) continue;
+        float2 off = float2(float(layer) * 7.31, float(layer) * 3.17);
+        float2 cell = floor(p * scale + off);
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++) {
+                float2 c = float2(float(dx), float(dy));
+                float2 h = hash22(cell + c + float(layer) * 19.0);
+                float cyc = t * (0.7 + 0.3 * h.y) + h.x * 7.0;
+                float age = fract(cyc);
+                // sparser than the smooth rings (pixel rings crowd into specks): each drop lands
+                // somewhere new every time, and half the time not at all
+                float2 g = hash22(cell + c + float(layer) * 19.0 + floor(cyc) * 0.618);
+                if (g.x < 0.5) continue;
+                float2 centre = (cell + c + 0.2 + 0.6 * fract(g * 7.13) - off) / scale;   // blocks
+                centre = (floor(centre * steps) + 0.5) / steps;
+                float2 d = (p - centre) * scale;
+                float4 r = float4(length(d + float2(pw, 0)), length(d - float2(pw, 0)),
+                                  length(d + float2(0, pw)), length(d - float2(0, pw)));
+                float fade = (1.0 - age) * weight;
+                for (int ring = 0; ring < 2; ring++) {
+                    float rad = age * 0.85 - float(ring) * 3.0 * pw;
+                    if (rad < pw) break;
+                    H += saturate(1.6 - abs(r - rad) / pw) * fade * (ring == 0 ? 1.0 : 0.5);
+                }
+            }
+    }
+    return float2(H.x - H.y, H.z - H.w) * 0.7;
+}
+
 // Screen-space ray march against the opaque depth: exponentially growing steps, then a
 // binary search on the first crossing. Returns the hit uv (xy) and a confidence (z).
 static float3 ssr(constant AdvFrame& fr, depth2d<float> depthTex, float3 eyePos, float3 rdView, float jitter) {
@@ -3402,7 +3445,8 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], bool front [[front_faci
     float2 slope = wv.slope * atten;
     if (top && WATER_TEX.z > 0.0) slope += waterTextureSlope(atlas, in.uv, in.uvBounds, xzRaw) * (0.07 * WATER_TEX.z);
     if ((wflags & WF_RAIN_RIPPLES) && top && fr.params.y > 0.01 && fr.fog.w < 0.5)
-        slope += rainRipples(xzRaw, time) * fr.params.y * smoothstep(0.8, 0.97, in.lm.y) *
+        slope += (WATER_WAVES.w > 0.5 ? rainRipplesPixel(xzRaw, time, WATER_WAVES.w) : rainRipples(xzRaw, time)) *
+                 fr.params.y * smoothstep(0.8, 0.97, in.lm.y) *
                  saturate(1.0 - dist / 48.0);   // fine detail: none far away
     float3 nw = top ? normalize(float3(-slope.x, 1.0, -slope.y)) * up.y : nWorld;
     float variance = wv.variance * atten * atten;
