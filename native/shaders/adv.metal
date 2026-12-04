@@ -1158,7 +1158,7 @@ struct RtEntVertex {
     uint draw;
     packed_float2 uv;
     uchar4 color;
-    uint pad;
+    uint light;                      // bit 31: has its own light; bits 0-7 block, 8-15 sky (0..240)
 };
 
 struct RtEntDraw {
@@ -1194,7 +1194,11 @@ kernel void rt_entity_vertices(device const RtEntSource* src [[buffer(0)]],
     o.draw = s.range.z;
     o.uv = packed_float2((s.texMat * t0).xy);
     o.color = uchar4(saturate(c) * 255.0 + 0.5);
-    o.pad = 0;
+    o.light = 0;
+    if (s.layout.tex1.x >= 0) {   // the vertex's lightmap coordinates (0..240), as the G-buffer reads them
+        uint2 l = uint2(clamp(fetch(v, s.layout.tex1, float4(0)).xy, 0.0, 255.0)) & uint2(0xFF);
+        o.light = 0x80000000u | l.x | (l.y << 8);
+    }
     out[id] = o;
 }
 
@@ -1629,6 +1633,11 @@ static float3 rtEntShade(constant AdvFrame& fr, instance_acceleration_structure 
     float3 lightCol = sunUp ? fr.sunColor.rgb : fr.moonColor.rgb;
     float ndl = saturate(dot(n, L));
     float2 lm = dr.lm;
+    if ((a.light & b.light & c3.light) >> 31) {   // per-vertex light (Minecraft's own vertices)
+        float3 bl = float3(a.light & 0xFF, b.light & 0xFF, c3.light & 0xFF);
+        float3 sk = float3((a.light >> 8) & 0xFF, (b.light >> 8) & 0xFF, (c3.light >> 8) & 0xFF);
+        lm = float2(dot(bl, w), dot(sk, w)) * (1.0 / 240.0);
+    }
     float3 c = float3(0);
     if (ndl > 0.0 && fr.flags.y == 0) {
         float vis = traceShadow ? (rtOccluded(tlas, insts, atlas, s, p + n * 0.01, L, 320.0) ? 0.0 : 1.0)

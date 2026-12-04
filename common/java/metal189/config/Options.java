@@ -386,7 +386,7 @@ public final class Options {
         slider("water", "waterTextureOpacity", S, 0, 100, 5, "%");
         slider("water", "waterTextureNormals", S, 0, 200, 5, "%");
         slider("water", "waterTexturePattern", S, 0, 200, 5, "%");
-        toggle("water", "waterMobsInEngine", S);
+        toggle("lighting", "entitiesInEngine", S);
         slider("water", "waterCaustics", S, 0, 200, 5, "%");
         slider("water", "waterReflectivity", S, 2, 25, 1, "%");
         slider("water", "waterSunReflection", S, 0, 300, 5, "%");

@@ -1,4 +1,4 @@
-# Mobs in water (EntityCapture, 26.3): fish in a pool drawn by the engine under the surface, then by Minecraft
+# Entities in Engine under water (26.3): fish in a pool drawn by the engine under the surface, then by Minecraft
 sleep 2
 config shaders true
 world fish 42 flat
@@ -17,10 +17,10 @@ cmd /summon minecraft:pufferfish 3 -61.6 2.5 {NoAI:1b}
 cmd /summon minecraft:squid 1 -62.6 6 {NoAI:1b}
 hud off
 sleep 8
-config waterMobsInEngine true
+config entitiesInEngine true
 sleep 2
 capture engine
-config waterMobsInEngine false
+config entitiesInEngine false
 sleep 2
 capture minecraft
 quit

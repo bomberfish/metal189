@@ -21,7 +21,7 @@ public final class Eng {
     private static final ValueLayout A = ValueLayout.ADDRESS;
 
     private static MethodHandle init, rtSupported, rtAccelerated, setEnabled, setFeatures, setParam, setTuning, setTables, texture, setPbr, setGeometry;
-    private static MethodHandle pointerConfigure, pointerGrabbed, pointerStatus;
+    private static MethodHandle pointerConfigure, pointerGrabbed, pointerStatus, registerFormat, addDraw;
     private static MethodHandle sectionUpload, sectionSolid, sectionDelete, render, frameDone, rtRelease;
     private static boolean ok, tried;
 
@@ -46,6 +46,8 @@ public final class Eng {
             setPbr = Mtl.downcall("mh_set_pbr", v(I, I), false);
             setGeometry = Mtl.downcall("mh_set_geometry", v(P, J, A, I), true);
             pointerConfigure = Mtl.downcall("m189PointerConfigure", v(A, I), true);
+            registerFormat = Mtl.downcall("mh_register_format", v(I, I, A, I), true);
+            addDraw = Mtl.downcall("mh_add_draw", v(P, J, I, I, I, I), false);
             pointerGrabbed = Mtl.downcall("m189PointerGrabbed", v(ValueLayout.JAVA_BOOLEAN), false);
             pointerStatus = Mtl.downcall("m189PointerStatus", v(A), true);
             sectionUpload = Mtl.downcall("mh_section_upload", v(I, I, P, J, I, I, I, I), false);
@@ -113,6 +115,16 @@ public final class Eng {
     }
 
     /** The material atlases (engine texture ids, 0: none); see metal189.world.PbrAtlas. */
+    /** A vertex layout for addDraw: attrs {kind, GL type, count, offset, normalised} per element. */
+    public static void registerFormat(int id, int stride, int[] attrs, int count) {
+        try { registerFormat.invokeExact(id, stride, MemorySegment.ofArray(attrs), count); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    /** One of Minecraft's own draws for the engine (after setGeometry, before render): quads from a backend buffer. */
+    public static void addDraw(long buffer, long offset, int vertices, int format, int texture, int flags) {
+        try { addDraw.invokeExact(buffer, offset, vertices, format, texture, flags); } catch (Throwable t) { throw rethrow(t); }
+    }
+
     /** The trackpad and mouse filter's settings (pointer.mm). The first call starts it (main thread). */
     public static void pointerConfigure(int[] values) {
         if (!ok) return;

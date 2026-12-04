@@ -1,4 +1,4 @@
-# EntityCapture on land (-Dmetal189.captureAllEntities): a pig drawn by the engine vs by Minecraft
+# Entities in Engine on land: a named pig (its tag replayed), a cod and a cow, engine vs Minecraft
 sleep 2
 config shaders true
 world pig 42 flat
@@ -8,14 +8,15 @@ cmd /gamerule doDaylightCycle false
 cmd /gamerule doMobSpawning false
 cmd /time set 5000
 cmd /tp @p 0 -58 0 0 30
-cmd /summon minecraft:pig 0 -60 3 {NoAI:1b,Rotation:[90f,0f]}
+cmd /summon minecraft:pig 0 -60 3 {NoAI:1b,Rotation:[90f,0f],CustomName:'"Wilbur"',CustomNameVisible:1b}
+cmd /summon minecraft:cow -2 -60 4 {NoAI:1b,Rotation:[90f,0f]}
 cmd /summon minecraft:cod 1.5 -60 3 {NoAI:1b}
 hud off
 sleep 8
-config waterMobsInEngine true
+config entitiesInEngine true
 sleep 2
 capture engine
-config waterMobsInEngine false
+config entitiesInEngine false
 sleep 2
 capture minecraft
 quit

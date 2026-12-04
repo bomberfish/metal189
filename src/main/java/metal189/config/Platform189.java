@@ -33,7 +33,7 @@ public final class Platform189 implements Config.Platform {
     @Override
     public boolean supports(String key) {
         return !"retina".equals(key) && !"pbrEmissiveLight".equals(key) && !"overlapFrames".equals(key) && !POINTER.contains(key)
-            && !"rainStyle".equals(key) && !"rainOpacity".equals(key) && !"waterMobsInEngine".equals(key);
+            && !"rainStyle".equals(key) && !"rainOpacity".equals(key) && !"entitiesInEngine".equals(key);
     }
 
     /** The trackpad and mouse filter (1.21.1 only so far). */

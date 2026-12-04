@@ -1,0 +1,26 @@
+# Entities in Engine: mobs reflected in water (RT reflections, RT Entities), engine vs Minecraft
+sleep 2
+config shaders true
+world entities3 42 flat
+waitWorld
+fly
+cmd /gamerule advance_time false
+cmd /gamerule spawn_mobs false
+cmd /time set 5000
+cmd /fill -6 -61 4 6 -61 14 minecraft:water
+cmd /summon minecraft:pig -1 -60 2 {NoAI:1b,Rotation:[0f,0f]}
+cmd /summon minecraft:cow 2 -60 2 {NoAI:1b,Rotation:[0f,0f]}
+cmd /summon minecraft:sheep -4 -60 2 {NoAI:1b,Rotation:[0f,0f]}
+cmd /setblock 0 -60 1 minecraft:chest[facing=south]
+cmd /tp @p 0 -59.3 15 180 6
+hud off
+sleep 10
+config rtReflections true
+config rtEntities true
+config entitiesInEngine true
+sleep 3
+capture engine
+config entitiesInEngine false
+sleep 3
+capture minecraft
+quit

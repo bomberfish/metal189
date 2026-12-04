@@ -120,8 +120,8 @@ public final class WorldRender {
             frustum.prepare(cp.x, cp.y, cp.z);
             EntityCapture.collect(mc, camera, partialTick, frustum);
         } catch (Throwable t) {
-            metal189.mc1211.Metal189.LOG.warn("metal189: mobs in water failed", t);
-            metal189.config.Config.waterMobsInEngine = false;
+            metal189.mc1211.Metal189.LOG.warn("metal189: entities in engine failed", t);
+            metal189.config.Config.entitiesInEngine = false;
         }
         Geometry.submit();
         RenderTarget target = mc.getMainRenderTarget();

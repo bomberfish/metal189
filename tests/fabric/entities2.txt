@@ -1,0 +1,22 @@
+# Entities in Engine close-up: cow, pig, sheep at noon, engine vs Minecraft
+sleep 2
+config shaders true
+world entities2 42 flat
+waitWorld
+fly
+cmd /gamerule advance_time false
+cmd /gamerule spawn_mobs false
+cmd /time set 6000
+cmd /summon minecraft:cow 0 -60 3 {NoAI:1b,Rotation:[90f,0f]}
+cmd /summon minecraft:pig -2 -60 3 {NoAI:1b,Rotation:[90f,0f]}
+cmd /summon minecraft:sheep 2 -60 3 {NoAI:1b,Rotation:[90f,0f]}
+cmd /tp @p 0 -59 -1 0 15
+hud off
+sleep 10
+config entitiesInEngine true
+sleep 3
+capture engine
+config entitiesInEngine false
+sleep 3
+capture minecraft
+quit

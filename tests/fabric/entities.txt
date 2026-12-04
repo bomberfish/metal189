@@ -1,0 +1,30 @@
+# Entities in Engine: Minecraft's own entity draws drawn by the engine (lit, shadowed, in RT
+# reflections) vs left to Minecraft. A pig, a cow, a chest and an armor stand beside a pool.
+sleep 2
+config shaders true
+world entities 42 flat
+waitWorld
+fly
+cmd /gamerule advance_time false
+cmd /gamerule spawn_mobs false
+cmd /time set 3000
+cmd /fill -4 -61 4 4 -61 10 minecraft:water
+cmd /summon minecraft:pig -1 -60 2 {NoAI:1b,Rotation:[90f,0f]}
+cmd /summon minecraft:cow 2 -60 2 {NoAI:1b,Rotation:[90f,0f]}
+cmd /setblock 0 -60 0 minecraft:chest[facing=south]
+cmd /summon minecraft:armor_stand -3 -60 0 {ShowArms:1b}
+cmd /item replace entity @e[type=armor_stand,limit=1] armor.head with minecraft:iron_helmet
+cmd /tp @p 0 -58 12 180 20
+hud off
+sleep 10
+config entitiesInEngine true
+sleep 3
+capture engine
+config entitiesInEngine false
+sleep 3
+capture minecraft
+config entitiesInEngine true
+cmd /tp @p 0 -59.5 -4 0 10
+sleep 3
+capture front
+quit

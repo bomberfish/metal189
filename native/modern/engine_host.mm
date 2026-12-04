@@ -144,6 +144,45 @@ EXPORT void mh_texture(int texId, void* tex) {
 // LabPBR material atlases laid out like the block atlas, as engine texture ids (0: none).
 EXPORT void mh_set_pbr(int normalTex, int specularTex) { advancedSetPbr(normalTex, specularTex); }
 
+// A vertex layout Minecraft draws with (Java's EntityDraws reads it from the VertexFormat): attrs
+// are {kind (0 position, 1 colour, 2 uv, 3 lightmap, 4 normal), GL type, count, offset, normalised}.
+EXPORT void mh_register_format(int id, int stride, const int32_t* attrs, int count) { formatRegister(id, stride, attrs, count); }
+
+// One of Minecraft's own draws, from its vertex buffer (a backend buffer: shared, resident): quads
+// of `format` from byte `offset`, `vertexCount` vertices, textured with engine texture `tex`,
+// flags as for mh_set_geometry. After mh_set_geometry, before mh_render.
+EXPORT void mh_add_draw(void* vb, int64_t offset, int vertexCount, int format, int tex, int flags) {
+    if (!g_ok || !vb || vertexCount < 4 || !layout(format)) return;
+    AdvGeometry g{};
+    g.vb = BORROW(id<MTLBuffer>, vb);
+    g.vbOffset = (size_t)offset;
+    g.format = format;
+    g.prim = 7;   // GL_QUADS
+    g.count = (uint32_t)vertexCount & ~3u;
+    g.firstVertex = 0;
+    g.indexedArena = false;
+    g.texMat = matrix_identity_float4x4;
+    g.tex = tex;
+    uint32_t sampler[8] = {0x2600, 0x2600, 0x812F, 0x812F, 1000, 0, 0, 0};   // nearest, clamped (entity textures have no mips)
+    float lodMin = -1000.f, lodMax = 1000.f, aniso = 1.f;
+    memcpy(&sampler[5], &lodMin, 4);
+    memcpy(&sampler[6], &lodMax, 4);
+    memcpy(&sampler[7], &aniso, 4);
+    memcpy(g.sampler, sampler, sizeof sampler);
+    g.alphaTest = (flags & 1) != 0;
+    g.alphaRef = 0.1f;
+    g.cull = (flags & 2) != 0;
+    g.cullFace = 0x405;
+    g.frontFace = 0x901;
+    g.shadowOnly = false;
+    g.item.color = simd_make_float4(1, 1, 1, 1);
+    g.item.normal = simd_make_float4(0, 1, 0, 0);
+    g.item.lightmap = simd_make_float4(0, 0, 0, 0);   // (ray tracing reads each vertex's own light)
+    g.item.alpha = simd_make_float4(0.1f, 4.0f /* GL_GREATER */, 0.0f, 0.0f);
+    g.item.overlay = simd_make_float4(0, 0, 0, 0);
+    g_geometry.push_back(g);
+}
+
 // This frame's moving geometry (Java's Geometry): `bytes` of format-9001 vertices at `data`
 // (copied), in `count` draws of 5 ints {first vertex, vertex count, engine texture id, flags (1
 // alpha-tested, 2 culled), 0}. Before mh_render.
