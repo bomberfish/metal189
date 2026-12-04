@@ -44,7 +44,6 @@ public final class EntityDraws {
     private static final Map<Integer, Long> USED = new HashMap<>();   // engine texture id -> texture handle, this frame
     private static final Map<VertexFormat, Integer> FORMATS = new IdentityHashMap<>();   // 0: not drawable
     private static final Map<String, Integer> KINDS = new HashMap<>();
-    private static final int[] EMPTY = new int[0];
     private static int nextTexture = 0x51000000, nextFormat = 9100;
     private static Object frame;          // the level's prepared frame the draws came from
     private static boolean drawn;         // the engine drew them this frame
@@ -104,9 +103,8 @@ public final class EntityDraws {
         }
     }
 
-    /** Before the engine renders (WorldRender): the draws and their textures, to it. */
+    /** Before the engine renders (WorldRender), after PlayerCapture.submit: the draws and their textures, to it. */
     public static void submit() {
-        Eng.setGeometry(0L, 0L, EMPTY, 0);   // (clears last frame's)
         for (Map.Entry<Integer, Long> e : USED.entrySet()) Eng.texture(e.getKey(), e.getValue());
         for (long[] d : DRAWS) Eng.addDraw(d[0], d[1], (int) d[2], (int) d[3], (int) d[4], (int) d[5]);
     }
@@ -139,7 +137,7 @@ public final class EntityDraws {
     private static int format(VertexFormat vf) {
         Integer id = FORMATS.get(vf);
         if (id != null) return id;
-        int[] attrs = new int[25];
+        int[] attrs = new int[30];
         int n = 0;
         boolean pos = false, uv = false;
         for (VertexFormatElement e : vf.getElements()) {
@@ -149,6 +147,7 @@ public final class EntityDraws {
                 case "UV0" -> 2;
                 case "UV2" -> 3;
                 case "Normal" -> 4;
+                case "UV1" -> 5;   // the overlay (hurt flash)
                 default -> -1;
             };
             int[] gl = glType(e.format());

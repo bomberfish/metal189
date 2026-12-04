@@ -208,6 +208,41 @@ static float2 parallaxUv(texture2d<float> nAtlas, sampler s, float2 uv, float2 d
     return bounds.xy + fract((hit - bounds.xy) / size) * size;
 }
 
+// ---- rain puddles ----
+static float2 rainRipples(float2 p, float t);
+static float2 rainRipplesPixel(float2 p, float t, float steps);
+
+// Value noise in absolute xz, tiling every 1024 blocks (the camera's xz wraps there), `cell` blocks a cell.
+static float puddleNoise(float2 p, float cell) {
+    float n = 1024.0 / cell;
+    float2 q = p / cell, i = floor(q), f = q - i;
+    f = f * f * (3.0 - 2.0 * f);
+    i -= n * floor(i / n);
+    float2 j = i + 1.0;
+    j -= n * floor(j / n);
+    float a = hash22(i).x, b = hash22(float2(j.x, i.y)).x, c = hash22(float2(i.x, j.y)).x, d = hash22(j).x;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// How deep the puddle is at absolute xz (0 none, 1 well inside), with the ground's wetness g (0..1):
+// small patches first that grow into pools the longer it rains. Edges follow the 16-per-block
+// texel grid, like the block textures.
+static float puddleDepth(float2 xz, float g) {
+    xz = (floor(xz * 16.0) + 0.5) / 16.0;
+    float n = puddleNoise(xz, 8.0) * 0.7 + puddleNoise(xz, 2.0) * 0.3;
+    float t = mix(0.9, 0.56, g);
+    return saturate((n - t) / 0.08);
+}
+
+// Where puddles can be: open (sky light), level ground, rain puddles on, in the Overworld; not water, lava or foliage.
+static float puddleAt(constant AdvFrame& fr, float3 worldAbs, float nWorldY, float skyLight, uint material) {
+    float g = fr.jitter.z;
+    if (g < 0.01 || fr.tune[14].y < 0.5 || fr.tune[14].x <= 0.0 || fr.flags.y != 0 || material == 2 || material == 7 || isFoliage(material))
+        return 0.0;
+    float open = smoothstep(0.85, 0.95, skyLight) * smoothstep(0.9, 0.99, nWorldY);
+    return open > 0.0 ? open * puddleDepth(worldAbs.xz, g) : 0.0;
+}
+
 fragment GBufferOut gbuf_terrain_fragment(GTerrainOut in [[stage_in]], bool front [[front_facing]],
                                           constant AdvFrame& fr [[buffer(1)]],
                                           texture2d<float> atlas [[texture(0)]], sampler s [[sampler(0)]],
@@ -295,6 +330,23 @@ fragment GBufferOut gbuf_terrain_fragment(GTerrainOut in [[stage_in]], bool fron
             }
         }
     }
+    // a puddle: a still water surface over the block, flat (no normal map) but for rain's ripples
+    {
+        float3 nGeoView = front ? in.normalView : -in.normalView;
+        float3 nGeo = (fr.invView * float4(nGeoView, 0.0)).xyz;
+        float3 wpAbs = (fr.invView * float4(in.eyePos, 1.0)).xyz + fr.camera.xyz;
+        float d = puddleAt(fr, wpAbs, nGeo.y, lm.y, in.material);
+        if (d > 0.0) {
+            float3 nw = float3(0, 1, 0);
+            if (fr.params.y > 0.01) {
+                float steps = fr.tune[0].w;   // Pixelated Waves: the ripples on its grid
+                float2 sl = steps > 0.5 ? rainRipplesPixel(wpAbs.xz, fr.params.x, steps) : rainRipples(wpAbs.xz, fr.params.x);
+                sl *= fr.params.y * smoothstep(0.2, 0.8, d) * saturate(1.0 - in.eyeZ / 48.0);
+                nw = normalize(float3(-sl.x, 1.0, -sl.y));
+            }
+            n = normalize(mix(n, (fr.view * float4(nw, 0.0)).xyz, smoothstep(0.0, 0.6, d)));
+        }
+    }
     o.normal = float4(n, emission);
     o.light = float4(lm.x, lm.y, float(in.material) / 255.0, rough);
     o.linZ = in.eyeZ;
@@ -334,7 +386,17 @@ struct GGenericOut {
     float2 lm;
     float3 normalView;
     float eyeZ;
+    float4 overlay;                  // Minecraft's overlay: the hurt flash (red) and a creeper's (white)
 };
+
+// Minecraft's overlay texture, for a vertex's UV1 (u: white flash amount, v < 8: hurt), as
+// vanilla's entity shader applies it: colour = mix(overlay.rgb, colour, overlay.a).
+static float4 entityOverlay(device const uchar* v, constant VertexLayout& L) {
+    if (L.stride.y == 0) return float4(1, 1, 1, 1);
+    short2 uv = *(device const packed_short2*)(v + (L.stride.y - 1));
+    if (uv.y < 8) return float4(1, 0, 0, 178.0 / 255.0);
+    return float4(1, 1, 1, 1.0 - float(clamp(int(uv.x), 0, 15)) / 15.0 * 0.75);
+}
 
 vertex GGenericOut gbuf_generic_vertex(uint vid [[vertex_id]],
                                        device const uchar* vbuf [[buffer(0)]],
@@ -358,6 +420,7 @@ vertex GGenericOut gbuf_generic_vertex(uint vid [[vertex_id]],
     float l = length(nv);
     o.normalView = l > 1e-6 ? nv / l : float3(0, 0, 1);
     o.eyeZ = -eye.z;
+    o.overlay = entityOverlay(v, layout);
     return o;
 }
 
@@ -368,7 +431,8 @@ fragment GBufferOut gbuf_generic_fragment(GGenericOut in [[stage_in]], bool fron
     float a = t.a * in.color.a;
     if (ac_alphaTest && a <= item.alpha.x) discard_fragment();
     GBufferOut o;
-    o.albedo = float4(mix(saturate(t.rgb * in.color.rgb), item.overlay.rgb, item.overlay.a), 1.0);
+    float3 albedo = mix(in.overlay.rgb, saturate(t.rgb * in.color.rgb), in.overlay.a);
+    o.albedo = float4(mix(albedo, item.overlay.rgb, item.overlay.a), 1.0);
     float3 n = front ? in.normalView : -in.normalView;
     o.normal = float4(n, item.alpha.z);
     o.light = float4(in.lm.x, in.lm.y, item.alpha.w / 255.0, 0.7);
@@ -1189,6 +1253,10 @@ kernel void rt_entity_vertices(device const RtEntSource* src [[buffer(0)]],
     float4 p = s.toRt * fetch(v, s.layout.pos, float4(0, 0, 0, 1));
     float4 t0 = fetch(v, s.layout.tex0, float4(0, 0, 0, 1));
     float4 c = fetch(v, s.layout.color, s.color);
+    if (s.layout.stride.y != 0) {   // the hurt flash: a colour multiply can only take the other channels down
+        short2 ov = *(device const packed_short2*)(v + (s.layout.stride.y - 1));
+        if (ov.y < 8) c.gb *= 178.0 / 255.0;
+    }
     RtEntVertex o;
     o.pos = packed_float3(p.xyz / p.w);
     o.draw = s.range.z;
@@ -2548,17 +2616,19 @@ static Surface surfaceAt(constant AdvFrame& fr, float4 alb, float4 spm, float ro
         s.metal = 0.85;
         s.F0 = mix(float3(0.04), s.albedo, s.metal);
     }
-    if (fr.params.y > 0.01 && WET_TUNE.x > 0.0 && fr.flags.y == 0 && !isFoliage(material) && material != 2 && material != 7) {
+    // fr.jitter.z: the ground's wetness, which lags the rain (it soaks in, then dries)
+    if (fr.jitter.z > 0.01 && WET_TUNE.x > 0.0 && fr.flags.y == 0 && !isFoliage(material) && material != 2 && material != 7) {
         float exposed = smoothstep(0.8, 0.97, skyLight);
-        float up = smoothstep(0.6, 0.95, nWorld.y);
-        float3 wa = world + fr.camera.xyz;
-        float puddle = WET_TUNE.y > 0.5 ? up * smoothstep(0.45, 0.62, cloudNoise.sample(rep, float3(wa.xz / 80.0, 0.37)).g) : 0.0;
-        float wet = saturate(fr.params.y * exposed * WET_TUNE.x);
+        // the G-buffer flattened a puddle's normal (ripples aside), so its depth is found again here
+        float puddle = puddleAt(fr, world + fr.camera.xyz, max(nWorld.y, 0.995 * step(0.9, nWorld.y)), skyLight, material);
+        float wet = saturate(fr.jitter.z * exposed * WET_TUNE.x);
         float porous = spm.z > 0.5 && spm.y < 0.26 ? spm.y * 4.0 : 0.6;
-        s.albedo *= mix(1.0, 0.55, wet * porous * (1.0 - puddle * 0.5));
+        s.albedo *= mix(1.0, 0.55, wet * porous);
+        s.albedo *= mix(1.0, 0.62, puddle);   // under standing water: darker than the wet ground around (seen
+                                               // from above it shows the ground; at a glance, the sky)
         s.rough = mix(s.rough, s.rough * 0.55, wet);
-        s.rough = mix(s.rough, 0.03, wet * puddle);
-        s.F0 = max(s.F0, float3(0.02 * wet));
+        s.rough = mix(s.rough, 0.02, puddle);
+        s.F0 = max(s.F0, float3(0.02 * max(wet, puddle)));
     }
     return s;
 }

@@ -473,7 +473,7 @@ JNI(void, setGeometry)(JNIEnv* env, jclass, jlong data, jlong bytes, jintArray d
             g.cull = (r[3] & 2) != 0;
             g.cullFace = 0x405;    // GL_BACK
             g.frontFace = 0x901;   // GL_CCW
-            g.shadowOnly = false;
+            g.shadowOnly = (r[3] & 4) != 0;   // the first-person player: shadow and ray tracing only
             g.item.color = simd_make_float4(1, 1, 1, 1);
             g.item.normal = simd_make_float4(0, 1, 0, 0);
             g.item.lightmap = simd_make_float4(0, 0, 0, 0);

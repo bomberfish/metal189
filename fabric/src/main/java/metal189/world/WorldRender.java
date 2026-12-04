@@ -88,6 +88,7 @@ public final class WorldRender implements MtlEncoder.FrameListener {
         fog[3] = cam.fogData.color.y;
         fog[4] = cam.fogData.color.z;
         fog[5] = 1f;
+        PlayerCapture.submit();         // the first-person player, shadow-only (this sets the frame's geometry)
         EntityDraws.submit();           // Minecraft's entity draws (EntityDraws), drawn by the engine
         long frame = encoder.frame();   // the held-back clears of the main target go first
         long token = Eng.render(frame, color.texture().handle(), depth.texture().handle(), env, ids, offsets, count, depthAB, ATLAS_ID, samplers, fog);

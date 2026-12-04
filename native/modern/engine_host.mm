@@ -185,7 +185,7 @@ EXPORT void mh_add_draw(void* vb, int64_t offset, int vertexCount, int format, i
 
 // This frame's moving geometry (Java's Geometry): `bytes` of format-9001 vertices at `data`
 // (copied), in `count` draws of 5 ints {first vertex, vertex count, engine texture id, flags (1
-// alpha-tested, 2 culled), 0}. Before mh_render.
+// alpha-tested, 2 culled, 4 shadow and ray tracing only), 0}. Before mh_render.
 EXPORT void mh_set_geometry(const void* data, int64_t bytes, const int32_t* draws, int count) {
     @autoreleasepool {
         g_geometry.clear();
@@ -222,7 +222,7 @@ EXPORT void mh_set_geometry(const void* data, int64_t bytes, const int32_t* draw
             g.cull = (r[3] & 2) != 0;
             g.cullFace = 0x405;    // GL_BACK
             g.frontFace = 0x901;   // GL_CCW
-            g.shadowOnly = false;
+            g.shadowOnly = (r[3] & 4) != 0;   // the first-person player: shadow and ray tracing only
             g.item.color = simd_make_float4(1, 1, 1, 1);
             g.item.normal = simd_make_float4(0, 1, 0, 0);
             g.item.lightmap = simd_make_float4(0, 0, 0, 0);

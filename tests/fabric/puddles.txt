@@ -1,0 +1,32 @@
+# Rain puddles: the ground soaking in rain (puddles grow), puddles off, then just after the rain stops (still wet)
+sleep 2
+config shaders true
+world puddles 42 flat
+waitWorld
+fly
+cmd /gamerule advance_time false
+cmd /gamerule spawn_mobs false
+cmd /time set 5000
+cmd /fill -20 -61 -2 20 -61 30 minecraft:stone
+cmd /fill -20 -61 10 20 -61 30 minecraft:grass_block
+cmd /setblock 0 -60 12 minecraft:oak_log
+cmd /setblock 0 -59 12 minecraft:oak_log
+cmd /summon minecraft:pig 3 -60 9 {NoAI:1b}
+cmd /tp @p 0 -58.4 0 0 18
+hud off
+sleep 6
+config rtReflections true
+capture dry
+cmd /weather rain
+sleep 8
+capture rain8
+sleep 25
+capture rain33
+config rainPuddles false
+sleep 2
+capture nopuddles
+config rainPuddles true
+cmd /weather clear
+sleep 8
+capture cleared8
+quit

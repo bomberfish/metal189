@@ -40,6 +40,7 @@ public final class EntityCapture {
     private static float[] rest = new float[Rec.W * 4096];
     private static int restN;
     private static final Map<RenderType, Kind> KINDS = new IdentityHashMap<>();
+    private static final Map<RenderType, Kind> SELF_KINDS = new IdentityHashMap<>();   // the first-person player's
     private static final Sink SINK = new Sink();
     private static final PoseStack POSE = new PoseStack();
     private static boolean warned;
@@ -80,12 +81,13 @@ public final class EntityCapture {
         EntityRenderDispatcher d = mc.getEntityRenderDispatcher();
         Vec3 cam = camera.getPosition();
         for (Entity e : mc.level.entitiesForRendering()) {
-            if (e == camera.getEntity() && !camera.isDetached()) continue;
+            boolean self = e == camera.getEntity() && !camera.isDetached();   // first person: shadow and ray tracing only (Player Shadow)
+            if (self && !Config.playerShadow) continue;
             if (e.isInvisible() || mc.shouldEntityAppearGlowing(e)) continue;   // (a glowing outline needs Minecraft's whole model)
-            if (e.distanceToSqr(cam) > 96 * 96 || !d.shouldRender(e, frustum, cam.x, cam.y, cam.z)) continue;
+            if (!self && (e.distanceToSqr(cam) > 96 * 96 || !d.shouldRender(e, frustum, cam.x, cam.y, cam.z))) continue;
             double x = Mth.lerp(pt, e.xOld, e.getX()) - cam.x, y = Mth.lerp(pt, e.yOld, e.getY()) - cam.y, z = Mth.lerp(pt, e.zOld, e.getZ()) - cam.z;
             float yaw = Mth.lerp(pt, e.yRotO, e.getYRot());
-            SINK.begin();
+            SINK.begin(self);
             try {
                 d.render(e, x, y, z, yaw, pt, POSE, SINK, d.getPackedLightCoords(e, pt));
             } catch (Throwable t) {
@@ -97,7 +99,7 @@ public final class EntityCapture {
                 continue;
             }
             int from = SEG_TYPE.size();
-            if (SINK.end()) CAPTURED.put(e, new int[] {from, SEG_TYPE.size()});
+            if (SINK.end() && !self) CAPTURED.put(e, new int[] {from, SEG_TYPE.size()});
             else {   // nothing for the engine: Minecraft renders it as usual
                 while (SEG_TYPE.size() > from) SEG_TYPE.remove(SEG_TYPE.size() - 1);
                 restN = from == 0 ? 0 : segStart[from - 1] + segCount[from - 1];
@@ -108,9 +110,14 @@ public final class EntityCapture {
     // a composite render type's description names its texture: "texture[Optional[ns:path](blur=..."
     private static final Pattern TEXTURE = Pattern.compile("texture\\[Optional\\[([^\\]]+)\\]");
 
-    /** Entity layers the engine draws: solid and alpha-tested ones with one texture. */
-    private static Kind kind(RenderType rt) {
-        Kind k = KINDS.get(rt);
+    /**
+     * Entity layers the engine draws: solid and alpha-tested ones with one texture. For the
+     * first-person player (`self`: shadows and reflections only) also entity_translucent, as
+     * players are drawn (skin layers with holes), alpha-tested: skins are opaque or clear.
+     */
+    private static Kind kind(RenderType rt, boolean self) {
+        Map<RenderType, Kind> kinds = self ? SELF_KINDS : KINDS;
+        Kind k = kinds.get(rt);
         if (k != null) return k;
         k = NONE;
         try {
@@ -118,6 +125,7 @@ public final class EntityCapture {
             int flags = switch (name) {
                 case "entity_solid" -> 0;
                 case "entity_cutout", "entity_cutout_no_cull", "entity_cutout_no_cull_z_offset", "entity_smooth_cutout", "armor_cutout_no_cull" -> 1;
+                case "entity_translucent" -> self ? 1 : -1;
                 default -> -1;
             };
             if (flags >= 0) {
@@ -129,7 +137,7 @@ public final class EntityCapture {
         } catch (Throwable t) {
             k = NONE;
         }
-        KINDS.put(rt, k);
+        kinds.put(rt, k);
         return k;
     }
 
@@ -152,15 +160,16 @@ public final class EntityCapture {
     private static final class Sink implements MultiBufferSource {
         private final Map<RenderType, Layer> layers = new LinkedHashMap<>();
         private final Map<RenderType, Rec> others = new LinkedHashMap<>();   // layers Minecraft draws, recorded
-        private boolean any;
+        private boolean any, shadowOnly;
 
-        void begin() {
+        void begin(boolean shadowOnly) {
             for (Layer l : this.layers.values()) l.n = 0;
             for (Rec r : this.others.values()) r.n = 0;
             this.any = false;
+            this.shadowOnly = shadowOnly;
         }
 
-        void discard() { begin(); }
+        void discard() { begin(false); }
 
         /** Appends what was captured to Geometry; whether anything was. */
         boolean end() {
@@ -169,7 +178,7 @@ public final class EntityCapture {
                 l.close();
                 int quads = l.n / 4;
                 if (quads == 0) continue;
-                Kind k = kind(e.getKey());
+                Kind k = kind(e.getKey(), this.shadowOnly);
                 int first = Geometry.vertices(), count = quads * 4;
                 long a = Geometry.reserve(count);
                 for (int i = 0; i < count; i++) {
@@ -179,10 +188,10 @@ public final class EntityCapture {
                         (int) f[o + 6], (int) f[o + 7], f[o + 8], f[o + 9], f[o + 10]);
                 }
                 Geometry.advance(count);
-                Geometry.addDraw(first, count, k.tex, k.flags);
+                Geometry.addDraw(first, count, k.tex, k.flags | (this.shadowOnly ? 4 : 0));
                 this.any = true;
             }
-            if (this.any)
+            if (this.any && !this.shadowOnly)
                 for (Map.Entry<RenderType, Rec> e : this.others.entrySet()) {
                     Rec r = e.getValue();
                     r.close();
@@ -193,7 +202,7 @@ public final class EntityCapture {
 
         @Override
         public VertexConsumer getBuffer(RenderType rt) {
-            if (kind(rt).flags < 0) return this.others.computeIfAbsent(rt, r -> new Rec());
+            if (kind(rt, this.shadowOnly).flags < 0) return this.others.computeIfAbsent(rt, r -> new Rec());
             return this.layers.computeIfAbsent(rt, r -> new Layer());
         }
     }
@@ -278,7 +287,7 @@ public final class EntityCapture {
         float[] v = new float[W * 256];
         int n;            // vertices finished
         boolean open;     // a vertex is being written
-        int r, g, b, a, overlayV = 10, block, sky;
+        int r, g, b, a, overlayU, overlayV = 10, block, sky;
         float x, y, z, u, vv, nx, ny = 1, nz;
 
         private void finish() {
@@ -286,9 +295,16 @@ public final class EntityCapture {
             this.open = false;
             if ((this.n + 1) * W > this.v.length) this.v = java.util.Arrays.copyOf(this.v, this.v.length * 2);
             int rr = this.r, gg = this.g, bb = this.b;
-            if (this.overlayV < 8) {   // hurt: Minecraft's red overlay
-                gg = gg * 6 / 10;
-                bb = bb * 6 / 10;
+            // Minecraft's overlay, as its entity shader applies it: mix(overlay.rgb, colour, overlay.a)
+            if (this.overlayV < 8) {   // hurt: red, alpha 178
+                rr = (77 * 255 + 178 * rr) / 255;
+                gg = gg * 178 / 255;
+                bb = bb * 178 / 255;
+            } else if (this.overlayU > 0) {   // a creeper about to blow: white, alpha 1 - u/15 * 0.75
+                int k = (int) ((1f - Math.min(this.overlayU, 15) / 15f * 0.75f) * 255f);
+                rr = ((255 - k) * 255 + k * rr) / 255;
+                gg = ((255 - k) * 255 + k * gg) / 255;
+                bb = ((255 - k) * 255 + k * bb) / 255;
             }
             int o = this.n++ * W;
             this.v[o] = this.x;
@@ -313,6 +329,7 @@ public final class EntityCapture {
             this.y = y;
             this.z = z;
             this.r = this.g = this.b = this.a = 255;
+            this.overlayU = 0;
             this.overlayV = 10;
             return this;
         }
@@ -332,6 +349,7 @@ public final class EntityCapture {
         }
 
         public VertexConsumer setUv1(int u, int v) {
+            this.overlayU = u;
             this.overlayV = v;
             return this;
         }

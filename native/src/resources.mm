@@ -139,6 +139,7 @@ void formatRegister(int id, int stride, const int32_t* attrs, int count) {
             case 2: l.tex0 = v; break;
             case 3: l.tex1 = v; break;
             case 4: l.normal = v; break;
+            case 5: l.stride.y = (uint32_t)a[3] + 1; break;   // overlay (UV1, two shorts): offset + 1
             default: break;
         }
     }

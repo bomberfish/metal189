@@ -771,7 +771,20 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
     fr.fogColor = simd_make_float4(w.fogColor[0], w.fogColor[1], w.fogColor[2], 1);
     float shadowRadius = g_shadowDistance;
     fr.params = simd_make_float4(env.timeSeconds, rain, g_exposure, shadowRadius);
-    fr.post = simd_make_float4(g_bloomStrength, 0, (float)env.handLight, 0);
+    // ground wetness (rain wetness and puddles): soaks in over ~20 s of rain, dries over ~90 s after;
+    // a world load, a jump in time or another dimension starts it at the weather as it is
+    static float ground = 0.0f;   // (into fr.jitter.z below, once the jitter is set)
+    {
+        static double lastT = -1.0;
+        static int lastDim = -99;
+        float target = env.dimension == 0 ? rain : 0.0f;
+        double dt = env.timeSeconds - lastT;
+        if (lastT < 0.0 || dt < 0.0 || dt > 5.0 || env.dimension != lastDim) ground = target;
+        else ground += (target - ground) * (1.0f - expf(-(float)dt / (target > ground ? 20.0f : 90.0f)));
+        lastT = env.timeSeconds;
+        lastDim = env.dimension;
+        fr.post = simd_make_float4(g_bloomStrength, 0, (float)env.handLight, 0);
+    }
     fr.screen = simd_make_float4(W, H, 1.0f / W, 1.0f / H);
     fr.camera = simd_make_float4(env.camFracX + (float)(env.camBlockX & 1023), env.camFracY + (float)env.camBlockY,
                                  env.camFracZ + (float)(env.camBlockZ & 1023), env.starBrightness);
@@ -831,6 +844,7 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
         jitterPx[0] = halton(k, 2) - 0.5f;
         jitterPx[1] = halton(k, 3) - 0.5f;
         if (taaOn || fxTemporal) fr.jitter = simd_make_float4(jitterPx[0] * 2.0f / W, jitterPx[1] * 2.0f / H, 0, 0);
+        fr.jitter.z = ground;
         double dx = camX - S.prevCam[0], dy = camY - S.prevCam[1], dz = camZ - S.prevCam[2];
         bool cut = S.prevDim != env.dimension || fabs(dx) + fabs(dy) + fabs(dz) >= 16.0;
         cameraCut = cut;

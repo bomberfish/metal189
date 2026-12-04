@@ -25,7 +25,7 @@ struct VertexLayout {
     m189_int4 tex0;
     m189_int4 tex1;
     m189_int4 normal;
-    m189_uint4 stride; // x = stride in bytes
+    m189_uint4 stride; // x = stride in bytes; y = overlay (UV1: two shorts) offset + 1, 0 for none
 };
 
 // flags (FFUniforms.flags.x)

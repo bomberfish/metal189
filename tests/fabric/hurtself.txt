@@ -1,0 +1,34 @@
+# The hurt flash on an engine-drawn pig, then your own player reflected in water and casting a shadow in first person (Player Shadow)
+sleep 2
+config shaders true
+world hurtself 42 flat
+waitWorld
+fly
+cmd /gamerule advance_time false
+cmd /gamerule spawn_mobs false
+cmd /time set 6000
+cmd /summon minecraft:pig 0 -60 3 {NoAI:1b,Rotation:[90f,0f],Health:1000f,attributes:[{id:"minecraft:max_health",base:1000}]}
+cmd /tp @p 0 -59 0 0 25
+hud off
+sleep 8
+config entitiesInEngine true
+cmd /damage @e[type=pig,limit=1] 1
+sleep 0.15
+capture hurt
+config rtReflections true
+config playerShadow true
+cmd /fill -6 -61 1 6 -61 8 minecraft:water
+cmd /fill -6 -62 1 6 -62 8 minecraft:black_concrete
+cmd /kill @e[type=pig]
+cmd /tp @p 0 -59 4 0 90
+sleep 4
+capture self
+cmd /time set 1000
+cmd /fill -6 -61 1 6 -61 8 minecraft:grass_block
+cmd /tp @p 0 -60 0 90 35
+sleep 3
+capture shadow
+config playerShadow false
+sleep 2
+capture noshadow
+quit
