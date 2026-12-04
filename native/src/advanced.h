@@ -12,6 +12,9 @@ struct AdvTerrainEntry {
     float x, y, z;      // camera-relative section origin offset (vanilla preRenderChunk values)
 };
 
+// Engine texture ids Java registers the glint textures under (Minecraft's GlintSampler).
+constexpr int kGlintTexArmor = 0x51FFFF00, kGlintTexItem = 0x51FFFF01;
+
 // Captured non-terrain geometry routed into the G-buffer / shadow passes.
 struct AdvGeometry {
     id<MTLBuffer> vb;
@@ -30,8 +33,23 @@ struct AdvGeometry {
     bool cull;
     uint32_t cullFace, frontFace;
     bool shadowOnly;       // first-person camera entity: shadow map / ray tracing only
+    uint8_t decal;         // a layer over the draw before it (same surface): 0 no, 1 blended onto the albedo
+                           // (banner patterns), 2 alpha-tested (armor trims). Drawn last, not in shadows or RT
+    uint8_t glint;         // enchantment glint: 0 none, 1 armor's, 2 an item's / entity's
+    bool glintRtOnly;      // the glint only in ray tracing (Minecraft draws it in view)
     AdvItem item;
 };
+
+// Java's draw flags: 1 alpha-tested, 2 culled, 4 shadow and ray tracing only, 8 decal (over the
+// draw before it), 16 armor glint, 32 item glint, 64 the glint in ray tracing only.
+inline void advDrawFlags(AdvGeometry& g, int f) {
+    g.alphaTest = (f & 1) != 0;
+    g.cull = (f & 2) != 0;
+    g.shadowOnly = (f & 4) != 0;
+    g.decal = (f & 8) ? ((f & 1) ? 2 : 1) : 0;
+    g.glint = (f & 16) ? 1 : (f & 32) ? 2 : 0;
+    g.glintRtOnly = (f & 64) != 0;
+}
 
 struct AdvWorld {
     std::vector<AdvTerrainEntry> terrain[4];

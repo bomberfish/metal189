@@ -47,6 +47,8 @@ struct RtEntityDraw {
     bool alphaTest;
     float alphaRef;
     float emissive;
+    id<MTLTexture> glint;       // enchantment glint texture (nil: none)
+    float glintScale;           // its texture scale (Minecraft's: armor 0.16, items 0.5)
 };
 
 // This frame's entity acceleration structure and the buffers its hit shading reads

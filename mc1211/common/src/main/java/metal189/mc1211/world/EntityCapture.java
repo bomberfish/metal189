@@ -2,6 +2,7 @@ package metal189.mc1211.world;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -40,7 +41,9 @@ public final class EntityCapture {
     private static float[] rest = new float[Rec.W * 4096];
     private static int restN;
     private static final Map<RenderType, Kind> KINDS = new IdentityHashMap<>();
-    private static final Map<RenderType, Kind> SELF_KINDS = new IdentityHashMap<>();   // the first-person player's
+    private static final Map<RenderType, Kind> PLAYER_KINDS = new IdentityHashMap<>();   // players'
+    private static final Map<RenderType, Integer> GLINTS = new IdentityHashMap<>();   // glint layers: their draw flag (0: not one)
+    static final int GLINT_ARMOR = 0x51FFFF00, GLINT_ITEM = 0x51FFFF01;   // advanced.h kGlintTexArmor, kGlintTexItem
     private static final Sink SINK = new Sink();
     private static final PoseStack POSE = new PoseStack();
     private static boolean warned;
@@ -87,7 +90,7 @@ public final class EntityCapture {
             if (!self && (e.distanceToSqr(cam) > 96 * 96 || !d.shouldRender(e, frustum, cam.x, cam.y, cam.z))) continue;
             double x = Mth.lerp(pt, e.xOld, e.getX()) - cam.x, y = Mth.lerp(pt, e.yOld, e.getY()) - cam.y, z = Mth.lerp(pt, e.zOld, e.getZ()) - cam.z;
             float yaw = Mth.lerp(pt, e.yRotO, e.getYRot());
-            SINK.begin(self);
+            SINK.begin(self, e instanceof net.minecraft.world.entity.player.Player);
             try {
                 d.render(e, x, y, z, yaw, pt, POSE, SINK, d.getPackedLightCoords(e, pt));
             } catch (Throwable t) {
@@ -111,12 +114,12 @@ public final class EntityCapture {
     private static final Pattern TEXTURE = Pattern.compile("texture\\[Optional\\[([^\\]]+)\\]");
 
     /**
-     * Entity layers the engine draws: solid and alpha-tested ones with one texture. For the
-     * first-person player (`self`: shadows and reflections only) also entity_translucent, as
-     * players are drawn (skin layers with holes), alpha-tested: skins are opaque or clear.
+     * Entity layers the engine draws: solid and alpha-tested ones with one texture. For players
+     * also entity_translucent, as they are drawn (skin layers with holes), alpha-tested: skins
+     * are opaque or clear (an invisible player is not captured).
      */
-    private static Kind kind(RenderType rt, boolean self) {
-        Map<RenderType, Kind> kinds = self ? SELF_KINDS : KINDS;
+    private static Kind kind(RenderType rt, boolean player) {
+        Map<RenderType, Kind> kinds = player ? PLAYER_KINDS : KINDS;
         Kind k = kinds.get(rt);
         if (k != null) return k;
         k = NONE;
@@ -125,7 +128,7 @@ public final class EntityCapture {
             int flags = switch (name) {
                 case "entity_solid" -> 0;
                 case "entity_cutout", "entity_cutout_no_cull", "entity_cutout_no_cull_z_offset", "entity_smooth_cutout", "armor_cutout_no_cull" -> 1;
-                case "entity_translucent" -> self ? 1 : -1;
+                case "entity_translucent" -> player ? 1 : -1;
                 default -> -1;
             };
             if (flags >= 0) {
@@ -139,6 +142,32 @@ public final class EntityCapture {
         }
         kinds.put(rt, k);
         return k;
+    }
+
+    /**
+     * A glint layer's draw flag for the layers beneath it, its texture mirrored for the engine:
+     * 16 armor's, 32 an item's. (Minecraft's glint, drawn depth-equal over what the engine drew, would
+     * not show: the engine draws it.)
+     */
+    private static int glint(RenderType rt) {
+        Integer g = GLINTS.get(rt);
+        if (g != null) return g;
+        int v = 0;
+        try {
+            String name = ((RenderStateShardAccessor) rt).metal189$name();
+            if (name.equals("armor_entity_glint") || name.equals("armor_glint"))
+                v = TextureMirror.fixed(GLINT_ARMOR, net.minecraft.client.renderer.entity.ItemRenderer.ENCHANTED_GLINT_ENTITY) ? 16 : 0;
+            else if (name.equals("entity_glint") || name.equals("entity_glint_direct"))
+                v = TextureMirror.fixed(GLINT_ITEM, net.minecraft.client.renderer.entity.ItemRenderer.ENCHANTED_GLINT_ITEM) ? 32 : 0;
+        } catch (Throwable t) {
+            v = 0;
+        }
+        GLINTS.put(rt, v);
+        return v;
+    }
+
+    private static long posKey(float[] f, int o) {
+        return ((long) Float.floatToRawIntBits(f[o]) * 31L + Float.floatToRawIntBits(f[o + 1])) * 31L + Float.floatToRawIntBits(f[o + 2]);
     }
 
     /** Appends a recorded layer Minecraft draws to this frame's replay segments. */
@@ -160,25 +189,41 @@ public final class EntityCapture {
     private static final class Sink implements MultiBufferSource {
         private final Map<RenderType, Layer> layers = new LinkedHashMap<>();
         private final Map<RenderType, Rec> others = new LinkedHashMap<>();   // layers Minecraft draws, recorded
-        private boolean any, shadowOnly;
+        private final Map<Long, Integer> glinted = new HashMap<>();   // quads a glint layer covers (first vertex) -> its flag
+        private final java.util.Set<Long> matched = new java.util.HashSet<>();   // of those, the ones the engine draws
+        private boolean any, shadowOnly, player;
 
-        void begin(boolean shadowOnly) {
+        void begin(boolean shadowOnly, boolean player) {
             for (Layer l : this.layers.values()) l.n = 0;
             for (Rec r : this.others.values()) r.n = 0;
             this.any = false;
             this.shadowOnly = shadowOnly;
+            this.player = player;
         }
 
-        void discard() { begin(false); }
+        void discard() { begin(false, false); }
 
         /** Appends what was captured to Geometry; whether anything was. */
         boolean end() {
+            // enchanted parts: Minecraft writes them to their layer and a glint layer at once (the same
+            // vertices), which it draws over them; the engine draws those quads with the glint, and the
+            // glint layer keeps only the rest (a held item's)
+            this.glinted.clear();
+            this.matched.clear();
+            for (Map.Entry<RenderType, Rec> e : this.others.entrySet()) {
+                Rec r = e.getValue();
+                if (r.n < 4) continue;
+                int g = glint(e.getKey());
+                if (g == 0) continue;
+                r.close();
+                for (int q = 0; q + 3 < r.n; q += 4) this.glinted.put(posKey(r.v, q * Rec.W), g);
+            }
             for (Map.Entry<RenderType, Layer> e : this.layers.entrySet()) {
                 Layer l = e.getValue();
                 l.close();
                 int quads = l.n / 4;
                 if (quads == 0) continue;
-                Kind k = kind(e.getKey(), this.shadowOnly);
+                Kind k = kind(e.getKey(), this.player);
                 int first = Geometry.vertices(), count = quads * 4;
                 long a = Geometry.reserve(count);
                 for (int i = 0; i < count; i++) {
@@ -188,13 +233,33 @@ public final class EntityCapture {
                         (int) f[o + 6], (int) f[o + 7], f[o + 8], f[o + 9], f[o + 10]);
                 }
                 Geometry.advance(count);
-                Geometry.addDraw(first, count, k.tex, k.flags | (this.shadowOnly ? 4 : 0));
+                int flags = k.flags | (this.shadowOnly ? 4 : 0);
+                if (this.glinted.isEmpty()) Geometry.addDraw(first, count, k.tex, flags);
+                else   // runs of quads with and without a glint
+                    for (int q = 0; q < quads; ) {
+                        Integer g0 = this.glinted.get(posKey(l.v, q * 4 * Layer.W));
+                        if (g0 != null) this.matched.add(posKey(l.v, q * 4 * Layer.W));
+                        int run = q + 1;
+                        while (run < quads && java.util.Objects.equals(this.glinted.get(posKey(l.v, run * 4 * Layer.W)), g0)) run++;
+                        for (int m = q + 1; m < run && g0 != null; m++) this.matched.add(posKey(l.v, m * 4 * Layer.W));
+                        Geometry.addDraw(first + q * 4, (run - q) * 4, k.tex, flags | (g0 != null ? g0 : 0));
+                        q = run;
+                    }
                 this.any = true;
             }
             if (this.any && !this.shadowOnly)
                 for (Map.Entry<RenderType, Rec> e : this.others.entrySet()) {
                     Rec r = e.getValue();
                     r.close();
+                    if (!this.matched.isEmpty() && glint(e.getKey()) != 0) {   // the engine draws these quads' glint
+                        int kept = 0;
+                        for (int q = 0; q + 3 < r.n; q += 4) {
+                            if (this.matched.contains(posKey(r.v, q * Rec.W))) continue;
+                            System.arraycopy(r.v, q * Rec.W, r.v, kept * Rec.W, 4 * Rec.W);
+                            kept += 4;
+                        }
+                        r.n = kept;
+                    }
                     if (r.n > 0) keep(e.getKey(), r);
                 }
             return this.any;
@@ -202,7 +267,7 @@ public final class EntityCapture {
 
         @Override
         public VertexConsumer getBuffer(RenderType rt) {
-            if (kind(rt, this.shadowOnly).flags < 0) return this.others.computeIfAbsent(rt, r -> new Rec());
+            if (kind(rt, this.player).flags < 0) return this.others.computeIfAbsent(rt, r -> new Rec());
             return this.layers.computeIfAbsent(rt, r -> new Layer());
         }
     }

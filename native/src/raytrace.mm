@@ -585,6 +585,17 @@ bool rtBuildEntities(M4Cmd* cb, const std::vector<RtEntityDraw>& in, RtEntities&
         dr.lm[0] = d.lightmap.x;
         dr.lm[1] = d.lightmap.y;
         dr.pad[0] = dr.pad[1] = 0;
+        if (d.glint) {   // flag 2: glint, pad = {scale, its texture's index}
+            uint32_t gi = 0;
+            while (gi < s.resources.size() && s.resources[gi] != d.glint) gi++;
+            if (gi == s.resources.size()) {
+                s.resources.push_back(d.glint);
+                texIds.push_back(d.glint.gpuResourceID);
+            }
+            dr.flags |= 2u;
+            dr.pad[0] = d.glintScale;
+            memcpy(&dr.pad[1], &gi, 4);
+        }
         count++;
         total += n;
     }

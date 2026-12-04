@@ -8,6 +8,7 @@
     "EntityDrawsMixin",
     "FeatureRenderDispatcherAccessor",
     "PreparedFrameMixin",
+    "PlayerRenderTypeMixin",
     "PreparedRenderTypeMixin",
     "RenderGroupAccessor",
     "RenderTypeAccessor",

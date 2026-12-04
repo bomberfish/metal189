@@ -424,21 +424,73 @@ vertex GGenericOut gbuf_generic_vertex(uint vid [[vertex_id]],
     return o;
 }
 
-fragment GBufferOut gbuf_generic_fragment(GGenericOut in [[stage_in]], bool front [[front_facing]],
-                                          constant AdvItem& item [[buffer(4)]],
-                                          texture2d<float> tex [[texture(0)]], sampler s [[sampler(0)]]) {
+// Enchantment glint, as Minecraft draws it: its texture scrolled and turned 10 degrees over the
+// model's uvs (glint speed 0.5), added squared at strength 0.75 (BlendFunction.GLINT).
+constexpr sampler glintSampler(address::repeat, filter::linear);
+static float3 glintColor(texture2d<float> g, float2 uv, float scale, float time) {
+    float2 p = uv * scale;
+    const float c = 0.98480775, s = 0.17364818;   // rotateZ(pi / 18)
+    p = float2(c * p.x - s * p.y, s * p.x + c * p.y) + float2(-fract(time / 27.5), fract(time / 7.5));
+    float3 k = g.sample(glintSampler, p, level(0)).rgb * 0.75;
+    return k * k;
+}
+
+static GBufferOut genericSurface(GGenericOut in, bool front, constant AdvFrame& fr, constant AdvItem& item,
+                                 texture2d<float> tex, sampler s, texture2d<float> glint, bool alphaTest) {
     float4 t = tex.sample(s, in.uv);
     float a = t.a * in.color.a;
-    if (ac_alphaTest && a <= item.alpha.x) discard_fragment();
+    if (alphaTest && a <= item.alpha.x) discard_fragment();
     GBufferOut o;
     float3 albedo = mix(in.overlay.rgb, saturate(t.rgb * in.color.rgb), in.overlay.a);
-    o.albedo = float4(mix(albedo, item.overlay.rgb, item.overlay.a), 1.0);
+    albedo = mix(albedo, item.overlay.rgb, item.overlay.a);
+    float emission = item.alpha.z;
+    if (item.normal.w > 0.0) {   // enchanted (item.normal.w: the glint's scale): light of its own colour, unlit
+        float3 g = glintColor(glint, in.uv, item.normal.w, fr.params.x);
+        float k = max3(g.r, g.g, g.b);
+        albedo = mix(albedo, g / max(k, 1e-4), saturate(k * 4.0) * 0.6);   // (emission glows the albedo's colour)
+        emission = max(emission, k * 0.12);
+    }
+    o.albedo = float4(albedo, 1.0);
     float3 n = front ? in.normalView : -in.normalView;
-    o.normal = float4(n, item.alpha.z);
+    o.normal = float4(n, emission);
     o.light = float4(in.lm.x, in.lm.y, item.alpha.w / 255.0, 0.7);
     o.linZ = in.eyeZ;
     o.spec = float4(0);
     return o;
+}
+
+fragment GBufferOut gbuf_generic_fragment(GGenericOut in [[stage_in]], bool front [[front_facing]],
+                                          constant AdvFrame& fr [[buffer(1)]],
+                                          constant AdvItem& item [[buffer(4)]],
+                                          texture2d<float> tex [[texture(0)]], sampler s [[sampler(0)]],
+                                          texture2d<float> glint [[texture(1)]]) {
+    return genericSurface(in, front, fr, item, tex, s, glint, ac_alphaTest);
+}
+
+// Decals (banner patterns, armor trims) lie on the surface a draw before them wrote. Their depth
+// does not match it exactly (clip-space depth differs between the two by more than a depth bias
+// covers at range), so they are drawn without the depth test and kept where their eye depth is
+// that of the surface in the G-buffer (its linear depth, read back), give or take a little.
+static void decalOnSurface(float eyeZ, float storedZ) {
+    if (abs(eyeZ - storedZ) > 0.01 + eyeZ * 0.004) discard_fragment();
+}
+
+// A blended decal (banner patterns): its colour and coverage, blended onto the albedo only.
+fragment float4 gbuf_decal_fragment(GGenericOut in [[stage_in]], texture2d<float> tex [[texture(0)]], sampler s [[sampler(0)]],
+                                    float storedZ [[color(3)]]) {
+    decalOnSurface(in.eyeZ, storedZ);
+    float4 t = tex.sample(s, in.uv);
+    return float4(saturate(t.rgb * in.color.rgb), t.a * in.color.a);
+}
+
+// An alpha-tested decal (armor trims): a surface of its own where it is opaque.
+fragment GBufferOut gbuf_decal_cutout_fragment(GGenericOut in [[stage_in]], bool front [[front_facing]],
+                                               constant AdvFrame& fr [[buffer(1)]],
+                                               constant AdvItem& item [[buffer(4)]],
+                                               texture2d<float> tex [[texture(0)]], sampler s [[sampler(0)]],
+                                               texture2d<float> glint [[texture(1)]], float storedZ [[color(3)]]) {
+    decalOnSurface(in.eyeZ, storedZ);
+    return genericSurface(in, front, fr, item, tex, s, glint, true);
 }
 
 // ---------------------------------------------------------------------------
@@ -1227,11 +1279,11 @@ struct RtEntVertex {
 
 struct RtEntDraw {
     uint tex;                        // index into the texture table
-    uint flags;                      // bit 0: alpha tested
+    uint flags;                      // bit 0: alpha tested, bit 1: enchantment glint
     float alphaRef;
     float emissive;
     float2 lm;                       // block, sky light (0..1)
-    float2 pad;
+    float2 pad;                      // glint: x its scale, y (bits) its texture's index
 };
 
 struct RtEntTex {
@@ -1716,6 +1768,10 @@ static float3 rtEntShade(constant AdvFrame& fr, instance_acceleration_structure 
     c += albedo * skyAmbient(fr, skyLut, lin, n) * lm.y * lm.y;
     c += albedo * fr.blockLight.rgb * pow(lm.x, fr.blockLight.a) * (1.0 - 0.75 * daySky);
     c += albedo * (0.004 + dr.emissive * 6.0);
+    if (dr.flags & 2u) {   // enchanted: the glint's light
+        float3 g = glintColor(et[as_type<uint>(dr.pad.y)].tex, uv, dr.pad.x, fr.params.x);
+        c += toLinear(g) * 2.0;
+    }
     return c;
 }
 

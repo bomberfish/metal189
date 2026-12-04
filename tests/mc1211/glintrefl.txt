@@ -1,0 +1,33 @@
+# Enchanted armor in ray-traced reflections: an enchanted (left) and a plain (right) armor stand standing in water, at a grazing angle
+sleep 2
+config shaders true
+world glintrefl 43 flat
+waitWorld
+fly
+cmd /gamerule doDaylightCycle false
+cmd /gamerule doMobSpawning false
+cmd /time set 18000
+cmd /fill -8 -61 -8 8 -61 6 minecraft:water
+cmd /summon minecraft:armor_stand -1 -61 3 {Rotation:[180f,0f],ArmorItems:[{},{},{id:"minecraft:diamond_chestplate",count:1,components:{"minecraft:enchantments":{levels:{"minecraft:protection":1}}}},{id:"minecraft:diamond_helmet",count:1,components:{"minecraft:enchantments":{levels:{"minecraft:protection":1}}}}]}
+cmd /summon minecraft:armor_stand 1 -61 3 {Rotation:[180f,0f],ArmorItems:[{},{},{id:"minecraft:diamond_chestplate",count:1},{id:"minecraft:diamond_helmet",count:1}]}
+cmd /tp @p 0 -59.75 -3 0 6
+hud off
+sleep 8
+config entitiesInEngine true
+config rtReflections true
+sleep 4
+capture night
+cmd /tp @p 0 -59.95 -6 0 3
+sleep 3
+capture night-grazing
+cmd /tp @p 0 -59.75 -3 0 6
+cmd /time set 6000
+sleep 4
+capture day
+config entitiesInEngine false
+sleep 3
+capture vanilla-day
+cmd /time set 18000
+sleep 4
+capture vanilla-night
+quit

@@ -33,7 +33,9 @@ import net.minecraft.client.renderer.rendertype.PreparedRenderType;
  * the level's frame is prepared, its solid and cutout entity draws are handed to the engine as
  * they are (buffer, offset, vertex format, texture), drawn with the world (lit, shadowed, in
  * ray-traced reflections), and Minecraft skips exactly those draws when it executes the frame.
- * Nothing is built twice; translucent, glint and other layers stay Minecraft's.
+ * Nothing is built twice. Layers over a model's surface (banner patterns, armor trims, wolf armor
+ * cracks) go to the engine as decals, enchanted armor with its glint; translucent and other
+ * layers stay Minecraft's. Players are drawn alpha-tested while this is on (PlayerRenderTypeMixin).
  */
 public final class EntityDraws {
     private EntityDraws() {}
@@ -51,6 +53,9 @@ public final class EntityDraws {
     private static boolean warned;
 
     public static boolean active() { return Config.entitiesInEngine && Pipeline.advanced(); }
+
+    /** Engine texture ids of Minecraft's glint textures (advanced.h kGlintTexArmor, kGlintTexItem). */
+    public static final int GLINT_ARMOR = 0x51FFFF00, GLINT_ITEM = 0x51FFFF01;
 
     /** LevelRenderer.render, after its frame is prepared (vertices uploaded). */
     public static void collect(FeatureRenderDispatcher dispatcher, Object preparedFrame) {
@@ -78,17 +83,34 @@ public final class EntityDraws {
                     VertexFormat vf = ((DrawAccessor) draw).metal189$format();
                     int format = format(vf);
                     if (format == 0) continue;
-                    GpuTextureView view = null;
-                    for (PreparedRenderType.Texture t : type.textures()) if ("Sampler0".equals(t.name())) view = t.textureView();
+                    GpuTextureView view = null, glint = null;
+                    for (PreparedRenderType.Texture t : type.textures()) {
+                        if ("Sampler0".equals(t.name())) view = t.textureView();
+                        else if ("GlintSampler".equals(t.name())) glint = t.textureView();
+                    }
                     if (!(view instanceof MtlTextureView mv)) continue;
+                    if ((flags & (16 | 32)) != 0) {
+                        if (!(glint instanceof MtlTextureView gv)) continue;
+                        USED.put((flags & 16) != 0 ? GLINT_ARMOR : GLINT_ITEM, gv.texture().handle());
+                    }
                     StagedVertexBuffer.ExecuteInfo info = staged.getExecuteInfo(draw);
-                    if (info.topology() != PrimitiveTopology.QUADS || info.customIndexBuffer() != null || info.firstIndex() % 6 != 0
-                        || info.indexCount() % 6 != 0 || !(info.vertexBuffer() instanceof MtlBuffer vb))
+                    if (info.topology() != PrimitiveTopology.QUADS || info.indexCount() % 6 != 0 || !(info.vertexBuffer() instanceof MtlBuffer vb))
                         continue;
+                    // the draw's first vertex: its quads in order, or (sorted on upload: banner patterns) in an
+                    // index buffer of its own, in some order. Decals are drawn in any order, from their first vertex
+                    long first;
+                    if (info.customIndexBuffer() == null) {
+                        if (info.firstIndex() % 6 != 0) continue;
+                        first = info.baseVertex() + info.firstIndex() / 6 * 4;
+                    } else {
+                        int min = (flags & 8) != 0 ? lowestIndex(info) : -1;
+                        if (min < 0 || min % 4 != 0) continue;
+                        first = info.baseVertex() + min;
+                    }
                     long handle = mv.texture().handle();
                     int tex = TEXTURE_IDS.computeIfAbsent(handle, h -> nextTexture++);
                     USED.put(tex, handle);
-                    DRAWS.add(new long[] {vb.handle(), (long) (info.baseVertex() + info.firstIndex() / 6 * 4) * vf.getVertexSize(), info.indexCount() / 6 * 4, format, tex, flags});
+                    DRAWS.add(new long[] {vb.handle(), first * vf.getVertexSize(), info.indexCount() / 6 * 4, format, tex, flags});
                     CLAIMED.add(info);
                 }
             }
@@ -101,6 +123,22 @@ public final class EntityDraws {
                 Mtl.LOG.warn("metal189: entities in engine failed (left to Minecraft)", t);
             }
         }
+    }
+
+    /** The lowest vertex a draw with its own (CPU-visible) index buffer uses, or -1. */
+    private static int lowestIndex(StagedVertexBuffer.ExecuteInfo info) {
+        if (!(info.customIndexBuffer() instanceof MtlBuffer ib) || ib.contents() == 0) return -1;
+        int size = info.indexType().bytes;
+        long from = (long) info.firstIndex() * size, bytes = (long) info.indexCount() * size;
+        if (from < 0 || from + bytes > ib.size()) return -1;
+        java.lang.foreign.MemorySegment m = java.lang.foreign.MemorySegment.ofAddress(ib.contents() + from).reinterpret(bytes);
+        int min = Integer.MAX_VALUE;
+        for (int i = 0; i < info.indexCount(); i++) {
+            int v = size == 2 ? Short.toUnsignedInt(m.get(java.lang.foreign.ValueLayout.JAVA_SHORT_UNALIGNED, (long) i * 2))
+                              : m.get(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, (long) i * 4);
+            if (v < min) min = v;
+        }
+        return min == Integer.MAX_VALUE ? -1 : min;
     }
 
     /** Before the engine renders (WorldRender), after PlayerCapture.submit: the draws and their textures, to it. */
@@ -120,12 +158,22 @@ public final class EntityDraws {
     /** Minecraft is about to draw this: skipped when the engine drew it. */
     public static boolean skip(StagedVertexBuffer.ExecuteInfo info) { return executing > 0 && drawn && CLAIMED.contains(info); }
 
-    /** Entity render types the engine draws: solid and alpha-tested (flags 1), with one texture; -1: Minecraft's. */
+    /**
+     * Entity render types the engine draws, as its draw flags: solid (0) and alpha-tested (1); decals
+     * over the model's surface (8: blended, 9: alpha-tested), which Minecraft draws depth-equal;
+     * enchanted armor (16: armor glint) and solid enchanted models (32: item glint). -1: Minecraft's.
+     */
     private static int kind(String name) {
         Integer k = KINDS.get(name);
         if (k != null) return k;
-        int v = -1;
-        if (!name.contains("glint") && !name.contains("translucent") && !name.contains("emissive") && !name.contains("outline")
+        int v = switch (name) {
+            case "banner_pattern", "wolf_armor_cracks" -> 8;
+            case "armor_trim", "armor_trim_decal" -> 9;
+            case "armor_cutout_no_cull_glint" -> 1 | 16;
+            case "entity_solid_glint" -> 32;
+            default -> -1;
+        };
+        if (v < 0 && !name.contains("glint") && !name.contains("translucent") && !name.contains("emissive") && !name.contains("outline")
             && (name.startsWith("entity_solid") || name.startsWith("entity_cutout") || name.startsWith("entity_smooth_cutout")
                 || name.equals("armor_cutout_no_cull")))
             v = name.contains("cutout") ? 1 : 0;

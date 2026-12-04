@@ -112,7 +112,8 @@ public final class PlayerCapture {
             String name = ((RenderTypeAccessor) rt).metal189$name();
             // players are drawn entity_translucent (skin layers with holes): alpha-tested here (skins are
             // opaque or clear, and this is for shadows and reflections only)
-            boolean ok = !name.contains("glint") && !name.contains("emissive")
+            boolean glint = name.equals("armor_cutout_no_cull_glint");   // enchanted armor: its glint in reflections
+            boolean ok = glint || !name.contains("glint") && !name.contains("emissive")
                 && (name.startsWith("entity_solid") || name.startsWith("entity_cutout") || name.startsWith("entity_smooth_cutout")
                     || name.equals("entity_translucent") || name.equals("armor_cutout_no_cull") || name.equals("armor_translucent"));
             if (ok) {
@@ -120,7 +121,7 @@ public final class PlayerCapture {
                 Identifier tex = m.find() ? Identifier.tryParse(m.group(1)) : null;
                 if (tex != null) {
                     int id = TEXTURE_IDS.computeIfAbsent(tex, t -> nextTexture++);
-                    k = new Kind(id, name.startsWith("entity_solid") ? 0 : 1, tex);
+                    k = new Kind(id, (name.startsWith("entity_solid") ? 0 : 1) | (glint ? 16 : 0), tex);
                 }
             }
         } catch (Throwable t) {
@@ -163,6 +164,10 @@ public final class PlayerCapture {
                     // loaded now if it is not yet: the engine's hook runs inside a render pass, where textures cannot be uploaded
                     Minecraft.getInstance().getTextureManager().getTexture(k.location);
                     USED.put(k.tex, k.location);
+                }
+                if ((k.flags & 16) != 0 && !USED.containsKey(EntityDraws.GLINT_ARMOR)) {
+                    Minecraft.getInstance().getTextureManager().getTexture(net.minecraft.client.renderer.feature.ItemFeatureRenderer.ENCHANTED_GLINT_ARMOR);
+                    USED.put(EntityDraws.GLINT_ARMOR, net.minecraft.client.renderer.feature.ItemFeatureRenderer.ENCHANTED_GLINT_ARMOR);
                 }
             }
         }

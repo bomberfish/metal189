@@ -95,7 +95,7 @@ struct Targets {
 
 struct State {
     bool init = false;
-    id<MTLRenderPipelineState> gTerrain[4], gGeneric[2], shadowTerrain[4], shadowGeneric[2], shadowWater, shadowGlass;
+    id<MTLRenderPipelineState> gTerrain[4], gGeneric[2], gDecal, gDecalCutout, shadowTerrain[4], shadowGeneric[2], shadowWater, shadowGlass;
     id<MTLTexture> waterShadow;          // water surfaces in light space (half the shadow map's resolution)
     id<MTLTexture> glassDepth, glassColor;   // tinted translucents in light space: nearest depth, light let through
     int glassRes = 0;
@@ -229,6 +229,19 @@ bool initState() {
     }
     for (int i = 0; i < 2; i++) {
         S.gGeneric[i] = pso(gbufDesc(fn(@"gbuf_generic_vertex", i), fn(@"gbuf_generic_fragment", i)));
+        if (i == 0) {
+            // blended decals (banner patterns): over the albedo the draw beneath wrote, its AO (alpha) and
+            // every other target left as they are
+            MTLRenderPipelineDescriptor* dd = gbufDesc(fn(@"gbuf_generic_vertex", 0), fn(@"gbuf_decal_fragment"));
+            dd.colorAttachments[0].blendingEnabled = YES;
+            dd.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+            dd.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+            dd.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorZero;
+            dd.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOne;
+            for (int a = 1; a <= 4; a++) dd.colorAttachments[a].writeMask = MTLColorWriteMaskNone;
+            S.gDecal = pso(dd);
+            S.gDecalCutout = pso(gbufDesc(fn(@"gbuf_generic_vertex", 0), fn(@"gbuf_decal_cutout_fragment")));
+        }
         MTLRenderPipelineDescriptor* sd = [MTLRenderPipelineDescriptor new];
         sd.vertexFunction = fn(@"shadow_generic_vertex", i);
         sd.fragmentFunction = fn(@"shadow_fragment", i);
@@ -871,7 +884,7 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
             if (!g_rtEntities || !(features & (ADV_RT_REFL | ADV_RT_AO | ADV_RT_GI))) break;
             const VertexLayout* L = layout(g.format);
             TexEntry* tex = texture(g.tex);
-            if (!L || !tex || !tex->tex || g.prim != 7 || g.count < 4) continue;
+            if (!L || !tex || !tex->tex || g.prim != 7 || g.count < 4 || g.decal) continue;
             RtEntityDraw d;
             d.vb = g.vb;
             d.offset = g.vbOffset + (size_t)g.firstVertex * L->stride.x;
@@ -886,6 +899,15 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
             d.alphaTest = g.alphaTest;
             d.alphaRef = g.alphaRef;
             d.emissive = g.item.alpha.z;
+            d.glint = nil;
+            d.glintScale = 0.0f;
+            if (g.glint) {
+                TexEntry* gt = texture(g.glint == 1 ? kGlintTexArmor : kGlintTexItem);
+                if (gt && gt->tex) {
+                    d.glint = gt->tex;
+                    d.glintScale = g.glint == 1 ? 0.16f : 0.5f;
+                }
+            }
             draws.push_back(d);
         }
         if (rtBuildEntities(cb, draws, ents) && ents.triangles) features |= ADV_RT_ENTITIES;
@@ -1097,7 +1119,7 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
         }
         // this frame's entities over a copy of the terrain's shadows (none: the terrain's map as it is)
         bool casters = false;
-        for (const AdvGeometry& g : w.geometry) if (g.prim == 7 && layout(g.format)) casters = true;
+        for (const AdvGeometry& g : w.geometry) if (g.prim == 7 && !g.decal && layout(g.format)) casters = true;
         shadowTex = casters ? S.shadowMap : S.shadowTerrainMap;
         if (casters) copyMap(S.shadowTerrainMap, S.shadowMap, @"shadow terrain copy");
         M4Render* e = casters ? shadowEncoder(S.shadowMap, false, "shadow entities") : nil;
@@ -1105,7 +1127,7 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
         for (const AdvGeometry& g : w.geometry) {
             const VertexLayout* L = layout(g.format);
             TexEntry* tex = texture(g.tex);
-            if (!L || !tex || !tex->tex || g.prim != 7) continue;
+            if (!L || !tex || !tex->tex || g.prim != 7 || g.decal) continue;
             [e setRenderPipelineState:S.shadowGeneric[g.alphaTest ? 1 : 0]];
             DrawTransform xf;
             xf.modelview = g.mv;
@@ -1310,13 +1332,31 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
                 if (open) draw(runStart, runEnd);
             }
         }
-        // captured opaque geometry (entities, block entities)
+        // captured opaque geometry (entities, block entities), then the decals over it (banner patterns,
+        // armor trims: the same surface again)
+        TexEntry* glintTex[2] = {texture(kGlintTexArmor), texture(kGlintTexItem)};
+        bool decalState = false;
+        for (int pass = 0; pass < 2; pass++)
         for (const AdvGeometry& g : w.geometry) {
             const VertexLayout* L = layout(g.format);
             TexEntry* tex = texture(g.tex);
-            if (!L || !tex || !tex->tex || g.prim != 7 || g.shadowOnly) continue;
-            [e setRenderPipelineState:S.gGeneric[g.alphaTest ? 1 : 0]];
-            [e setCullMode:g.cull ? (g.cullFace == 0x404 ? MTLCullModeFront : MTLCullModeBack) : MTLCullModeNone];
+            if (!L || !tex || !tex->tex || g.prim != 7 || g.shadowOnly || (g.decal != 0) != (pass == 1)) continue;
+            id<MTLRenderPipelineState> ps = g.decal == 1 ? S.gDecal : g.decal == 2 ? S.gDecalCutout : S.gGeneric[g.alphaTest ? 1 : 0];
+            if (!ps) continue;
+            [e setRenderPipelineState:ps];
+            // decals cull back faces, as Minecraft's do: one on the back of a thin model (a banner's flag)
+            // must not show through its front within the depth tolerance
+            [e setCullMode:g.cull || g.decal ? (g.cullFace == 0x404 ? MTLCullModeFront : MTLCullModeBack) : MTLCullModeNone];
+            if (pass == 1 && !decalState) {
+                decalState = true;
+                [e setDepthStencilState:S.depthAlways];   // (no depth test: the decal fragments test eye depth)
+            }
+            AdvItem item = g.item;
+            TexEntry* gt = g.glint && !g.glintRtOnly ? glintTex[g.glint - 1] : nullptr;
+            if (gt && gt->tex) {
+                item.normal.w = g.glint == 1 ? 0.16f : 0.5f;   // the glint's texture scale (Minecraft's)
+                [e setFragmentTexture:gt->tex atIndex:1];
+            }
             DrawTransform xf;
             xf.modelview = g.mv;
             xf.normal0 = g.normal.columns[0];
@@ -1324,8 +1364,8 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
             xf.normal2 = g.normal.columns[2];
             [e setVertexBytes:&xf length:sizeof xf atIndex:3];
             [e setVertexBytes:L length:sizeof(VertexLayout) atIndex:2];
-            [e setVertexBytes:&g.item length:sizeof g.item atIndex:4];
-            [e setFragmentBytes:&g.item length:sizeof g.item atIndex:4];
+            [e setVertexBytes:&item length:sizeof item atIndex:4];
+            [e setFragmentBytes:&item length:sizeof item atIndex:4];
             [e setVertexBytes:&g.texMat length:sizeof g.texMat atIndex:5];
             [e setFragmentTexture:tex->tex atIndex:0];
             const uint32_t* sp = g.sampler;

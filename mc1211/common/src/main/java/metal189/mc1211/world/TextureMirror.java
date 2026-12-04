@@ -29,7 +29,24 @@ public final class TextureMirror {
         if (TextureAtlas.LOCATION_BLOCKS.equals(loc)) return AtlasMirror.ATLAS_ID;
         Integer known = IDS.get(loc);
         if (known != null) return known;
-        int id = 0;
+        int id = mirror(loc, next) ? next++ : 0;
+        IDS.put(loc, id);
+        return id;
+    }
+
+    private static final Map<Integer, ResourceLocation> FIXED = new HashMap<>();
+
+    /** `loc` under an engine texture id the engine knows (the glint textures); whether it is there. Render thread. */
+    public static boolean fixed(int id, ResourceLocation loc) {
+        if (loc.equals(FIXED.get(id))) return true;
+        if (!mirror(loc, id)) return false;
+        FIXED.put(id, loc);
+        return true;
+    }
+
+    /** Reads `loc` back from OpenGL (level 0) into engine texture `id`; whether it could. */
+    private static boolean mirror(ResourceLocation loc, int id) {
+        boolean ok = false;
         AbstractTexture t = Minecraft.getInstance().getTextureManager().getTexture(loc);
         int gl = t.getId();
         if (gl > 0) {
@@ -41,21 +58,21 @@ public final class TextureMirror {
                 try {
                     GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 4);
                     GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL12.GL_RGBA, GL11.GL_UNSIGNED_BYTE, px);
-                    id = next++;
                     Natives.createTexture(id, w, h, 1);
                     Natives.writeTexture(id, 0, 0, 0, w, h, MemoryUtil.memAddress(px), w * 4);
+                    ok = true;
                 } finally {
                     MemoryUtil.memFree(px);
                 }
             }
         }
-        IDS.put(loc, id);
-        return id;
+        return ok;
     }
 
     /** Resources reloaded: textures are read again when next needed. */
     public static void clear() {
         for (int id : IDS.values()) if (id != 0) Natives.createTexture(id, 0, 0, 0);
         IDS.clear();
+        FIXED.clear();
     }
 }
