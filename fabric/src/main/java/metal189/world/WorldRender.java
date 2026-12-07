@@ -10,6 +10,7 @@ import metal189.backend.MtlTextureView;
 import metal189.config.Config;
 import metal189.engine.Eng;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
@@ -21,6 +22,9 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.FogType;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 
@@ -39,6 +43,7 @@ public final class WorldRender implements MtlEncoder.FrameListener {
     private final float[] depthAB = new float[2];
     private final int[] samplers = new int[32];
     private final float[] fog = new float[6];
+    private static final RainMap RAIN_MAP = new RainMap();
 
     /** The projection Minecraft draws the level with this frame (with view bobbing), from GameRendererMixin. */
     public static final Matrix4f projection = new Matrix4f();
@@ -81,6 +86,7 @@ public final class WorldRender implements MtlEncoder.FrameListener {
         MtlTextureView atlas = (MtlTextureView) mc.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();
         Eng.texture(ATLAS_ID, atlas.texture().handle());
         writeEnv(mc, level, cam);
+        updateRainMap(mc.level, cam.pos);
         int count = visibleSections(mc, cam.pos);
         fog[0] = cam.fogData.environmentalStart;
         fog[1] = cam.fogData.environmentalEnd;
@@ -175,6 +181,20 @@ public final class WorldRender implements MtlEncoder.FrameListener {
         env.set(ValueLayout.JAVA_FLOAT, 208, mc.options.getEffectiveRenderDistance() * 16f);
         env.set(ValueLayout.JAVA_FLOAT, 212, (float) Math.cos(Math.toRadians(cam.yRot)));
         env.set(ValueLayout.JAVA_INT, 216, handLight(mc));
+    }
+
+    /** Minecraft's rain heightmap around the camera, for the engine (RainMap). */
+    private static void updateRainMap(ClientLevel level, Vec3 cam) {
+        if (level == null) return;
+        short[] h = RAIN_MAP.update(level, (int) Math.floor(cam.x), (int) Math.floor(cam.z), (cx, cz, out) -> {
+            LevelChunk c = level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
+            if (c == null) return false;
+            Heightmap hm = c.getOrCreateHeightmapUnprimed(Heightmap.Types.MOTION_BLOCKING);
+            for (int z = 0; z < 16; z++)
+                for (int x = 0; x < 16; x++) out[z * 16 + x] = hm.getFirstAvailable(x, z);
+            return true;
+        });
+        if (h != null) Eng.setRainMap(h);
     }
 
     private void putPos(long o, double v) {

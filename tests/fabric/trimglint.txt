@@ -1,0 +1,21 @@
+# Enchanted trimmed armor: the glint over the trims (left: enchanted, right: the same unenchanted), engine then vanilla, at night
+sleep 2
+config shaders true
+world trimglint 43 flat
+waitWorld
+fly
+cmd /gamerule advance_time false
+cmd /gamerule spawn_mobs false
+cmd /time set 18000
+cmd /summon minecraft:armor_stand -0.8 -60 3 {Rotation:[180f,0f],equipment:{chest:{id:"minecraft:diamond_chestplate",components:{"minecraft:enchantments":{"minecraft:protection":1},"minecraft:trim":{material:"minecraft:gold",pattern:"minecraft:sentry"}}},legs:{id:"minecraft:diamond_leggings",components:{"minecraft:enchantments":{"minecraft:protection":1},"minecraft:trim":{material:"minecraft:redstone",pattern:"minecraft:coast"}}}}}
+cmd /summon minecraft:armor_stand 0.8 -60 3 {Rotation:[180f,0f],equipment:{chest:{id:"minecraft:diamond_chestplate",components:{"minecraft:trim":{material:"minecraft:gold",pattern:"minecraft:sentry"}}},legs:{id:"minecraft:diamond_leggings",components:{"minecraft:trim":{material:"minecraft:redstone",pattern:"minecraft:coast"}}}}}
+cmd /tp @p 0 -58.9 1.4 0 14
+hud off
+sleep 8
+config entitiesInEngine true
+sleep 3
+capture engine
+config entitiesInEngine false
+sleep 3
+capture vanilla
+quit

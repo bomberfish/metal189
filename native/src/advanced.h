@@ -77,6 +77,13 @@ id<MTLBuffer> advancedMaterials();     // per block state: material class
 void advancedSetParam(int key, int value);
 // LabPBR material atlases (texture ids, 0 = none) laid out like the block atlas.
 void advancedSetPbr(int normalTex, int specularTex);
+// Minecraft's rain heightmap around the camera: kRainMapSize^2 columns, column (x, z) at
+// [(z & 255) * 256 + (x & 255)] in absolute block coordinates, each the height rain falls to
+// (the block above the highest that blocks it); kRainUnknown where unknown (rain assumed).
+// nullptr: none (sky light alone decides where it rains).
+constexpr int kRainMapSize = 256;
+constexpr int16_t kRainUnknown = -32768;
+void advancedSetRainMap(const int16_t* heights);
 // Continuous user settings (Pipeline.java TUNE_*), copied into AdvFrame every frame.
 constexpr int kTuningValues = 96;
 void advancedSetTuning(const float* values, int count);

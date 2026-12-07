@@ -20,7 +20,7 @@ public final class Eng {
     private static final ValueLayout P = ValueLayout.JAVA_LONG, I = ValueLayout.JAVA_INT, J = ValueLayout.JAVA_LONG;
     private static final ValueLayout A = ValueLayout.ADDRESS;
 
-    private static MethodHandle init, rtSupported, rtAccelerated, setEnabled, setFeatures, setParam, setTuning, setTables, texture, setPbr, setGeometry;
+    private static MethodHandle init, rtSupported, rtAccelerated, setEnabled, setFeatures, setParam, setTuning, setTables, texture, setPbr, setGeometry, setRainMap;
     private static MethodHandle pointerConfigure, pointerGrabbed, pointerStatus, registerFormat, addDraw;
     private static MethodHandle sectionUpload, sectionSolid, sectionDelete, render, frameDone, rtRelease;
     private static boolean ok, tried;
@@ -44,6 +44,7 @@ public final class Eng {
             setTables = Mtl.downcall("mh_set_tables", v(A, A, A), false);
             texture = Mtl.downcall("mh_texture", v(I, P), false);
             setPbr = Mtl.downcall("mh_set_pbr", v(I, I), false);
+            setRainMap = Mtl.downcall("mh_set_rain_map", v(A), true);
             setGeometry = Mtl.downcall("mh_set_geometry", v(P, J, A, I), true);
             pointerConfigure = Mtl.downcall("m189PointerConfigure", v(A, I), true);
             registerFormat = Mtl.downcall("mh_register_format", v(I, I, A, I), true);
@@ -146,6 +147,11 @@ public final class Eng {
     /** This frame's moving geometry (Geometry): format-9001 vertices at `data`, draws of 5 ints. Before render. */
     public static void setGeometry(long data, long bytes, int[] draws, int count) {
         try { setGeometry.invokeExact(data, bytes, MemorySegment.ofArray(draws), count); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    /** Minecraft's rain heightmap around the camera (metal189.world.RainMap). */
+    public static void setRainMap(short[] heights) {
+        try { setRainMap.invokeExact(MemorySegment.ofArray(heights)); } catch (Throwable t) { throw rethrow(t); }
     }
 
     public static void setPbr(int normalTex, int specularTex) {

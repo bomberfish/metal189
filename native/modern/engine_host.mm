@@ -144,6 +144,9 @@ EXPORT void mh_texture(int texId, void* tex) {
 // LabPBR material atlases laid out like the block atlas, as engine texture ids (0: none).
 EXPORT void mh_set_pbr(int normalTex, int specularTex) { advancedSetPbr(normalTex, specularTex); }
 
+// Minecraft's rain heightmap around the camera (advanced.h advancedSetRainMap); null: none.
+EXPORT void mh_set_rain_map(const int16_t* heights) { advancedSetRainMap(heights); }
+
 // A vertex layout Minecraft draws with (Java's EntityDraws reads it from the VertexFormat): attrs
 // are {kind (0 position, 1 colour, 2 uv, 3 lightmap, 4 normal), GL type, count, offset, normalised}.
 EXPORT void mh_register_format(int id, int stride, const int32_t* attrs, int count) { formatRegister(id, stride, attrs, count); }

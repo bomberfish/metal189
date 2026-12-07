@@ -433,6 +433,15 @@ JNI(void, setPipelined)(JNIEnv*, jclass, jboolean on) { g_pipelined = on; }
 
 JNI(void, setPbr)(JNIEnv*, jclass, jint normalTex, jint specularTex) { advancedSetPbr(normalTex, specularTex); }
 
+// Minecraft's rain heightmap around the camera (advanced.h advancedSetRainMap); null: none.
+JNI(void, setRainMap)(JNIEnv* env, jclass, jshortArray heights) {
+    if (!heights || env->GetArrayLength(heights) < kRainMapSize * kRainMapSize) { advancedSetRainMap(nullptr); return; }
+    jshort* h = (jshort*)env->GetPrimitiveArrayCritical(heights, nullptr);
+    if (!h) return;
+    advancedSetRainMap((const int16_t*)h);
+    env->ReleasePrimitiveArrayCritical(heights, h, JNI_ABORT);
+}
+
 // This frame's moving geometry (Create's Flywheel instances), camera-relative quads in the 32-byte
 // layout above at a native address; draws: per draw {first vertex, vertex count, texture id,
 // flags (1 alpha test, 2 back-face culling), material id}. Drawn by the next render (G-buffer,

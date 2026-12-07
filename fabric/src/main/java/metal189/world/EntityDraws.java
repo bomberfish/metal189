@@ -34,14 +34,17 @@ import net.minecraft.client.renderer.rendertype.PreparedRenderType;
  * they are (buffer, offset, vertex format, texture), drawn with the world (lit, shadowed, in
  * ray-traced reflections), and Minecraft skips exactly those draws when it executes the frame.
  * Nothing is built twice. Layers over a model's surface (banner patterns, armor trims, wolf armor
- * cracks) go to the engine as decals, enchanted armor with its glint; translucent and other
- * layers stay Minecraft's. Players are drawn alpha-tested while this is on (PlayerRenderTypeMixin).
+ * cracks) go to the engine as decals, enchanted armor with its glint (trims too: Minecraft draws
+ * their glint as a layer of its own over the same quads, which become the engine's trim quads drawn
+ * glinted); translucent and other layers stay Minecraft's. Players are drawn alpha-tested while this is on (PlayerRenderTypeMixin).
  */
 public final class EntityDraws {
     private EntityDraws() {}
 
     private static final Set<StagedVertexBuffer.ExecuteInfo> CLAIMED = new HashSet<>();
     private static final List<long[]> DRAWS = new ArrayList<>();   // {buffer, byte offset, vertices, format, texture, flags}
+    private static final Set<Long> GLINTED = new HashSet<>();   // quads (first vertex position) under a trim glint layer
+    private static final List<long[]> TRIMS = new ArrayList<>();   // trim draws, as DRAWS, then {contents, stride, position offset}
     private static final Map<Long, Integer> TEXTURE_IDS = new HashMap<>();
     private static final Map<Integer, Long> USED = new HashMap<>();   // engine texture id -> texture handle, this frame
     private static final Map<VertexFormat, Integer> FORMATS = new IdentityHashMap<>();   // 0: not drawable
@@ -54,6 +57,8 @@ public final class EntityDraws {
 
     public static boolean active() { return Config.entitiesInEngine && Pipeline.advanced(); }
 
+    private static final int TRIM_GLINT = 1 << 20;   // kind(): not a draw, the glint over trims
+
     /** Engine texture ids of Minecraft's glint textures (advanced.h kGlintTexArmor, kGlintTexItem). */
     public static final int GLINT_ARMOR = 0x51FFFF00, GLINT_ITEM = 0x51FFFF01;
 
@@ -61,6 +66,8 @@ public final class EntityDraws {
     public static void collect(FeatureRenderDispatcher dispatcher, Object preparedFrame) {
         CLAIMED.clear();
         DRAWS.clear();
+        GLINTED.clear();
+        TRIMS.clear();
         USED.clear();
         frame = null;
         drawn = false;
@@ -71,6 +78,7 @@ public final class EntityDraws {
             Object renderer = acc.metal189$renderers().get(ModelFeatureRenderer.TYPE);
             if (!(renderer instanceof RenderTypeFeatureRendererAccessor rr)) return;
             StagedVertexBuffer staged = acc.metal189$stagedVertexBuffer();
+            List<StagedVertexBuffer.ExecuteInfo> glints = new ArrayList<>();   // trim glint layers
             for (Object group : rr.metal189$groups()) {
                 RenderGroupAccessor g = (RenderGroupAccessor) group;
                 List<StagedVertexBuffer.Draw> draws = g.metal189$draws();
@@ -89,6 +97,20 @@ public final class EntityDraws {
                         else if ("GlintSampler".equals(t.name())) glint = t.textureView();
                     }
                     if (!(view instanceof MtlTextureView mv)) continue;
+                    if (flags == TRIM_GLINT) {   // the glint over trims: its quads, for the trim draws beneath
+                        StagedVertexBuffer.ExecuteInfo info = staged.getExecuteInfo(draw);
+                        int pos = positionOffset(vf);
+                        if (pos < 0 || info.topology() != PrimitiveTopology.QUADS || info.customIndexBuffer() != null
+                            || info.indexCount() % 6 != 0 || info.firstIndex() % 6 != 0
+                            || !(info.vertexBuffer() instanceof MtlBuffer vb) || vb.contents() == 0) continue;
+                        long first = info.baseVertex() + info.firstIndex() / 6 * 4, quads = info.indexCount() / 6;
+                        int stride = vf.getVertexSize();
+                        if ((first + quads * 4) * stride > vb.size()) continue;
+                        for (long q = 0; q < quads; q++) GLINTED.add(posKey(vb.contents() + (first + q * 4) * stride + pos));
+                        USED.put(GLINT_ARMOR, mv.texture().handle());   // (its texture is the armor glint)
+                        glints.add(info);
+                        continue;
+                    }
                     if ((flags & (16 | 32)) != 0) {
                         if (!(glint instanceof MtlTextureView gv)) continue;
                         USED.put((flags & 16) != 0 ? GLINT_ARMOR : GLINT_ITEM, gv.texture().handle());
@@ -110,10 +132,29 @@ public final class EntityDraws {
                     long handle = mv.texture().handle();
                     int tex = TEXTURE_IDS.computeIfAbsent(handle, h -> nextTexture++);
                     USED.put(tex, handle);
-                    DRAWS.add(new long[] {vb.handle(), first * vf.getVertexSize(), info.indexCount() / 6 * 4, format, tex, flags});
+                    long[] d = {vb.handle(), first * vf.getVertexSize(), info.indexCount() / 6 * 4, format, tex, flags};
+                    int pos = positionOffset(vf);
+                    if (flags == 9 && vb.contents() != 0 && pos >= 0 && (first + d[2]) * vf.getVertexSize() <= vb.size())
+                        TRIMS.add(new long[] {d[0], d[1], d[2], d[3], d[4], d[5], vb.contents(), vf.getVertexSize(), pos});
+                    else DRAWS.add(d);
                     CLAIMED.add(info);
                 }
             }
+            // trims: the quads a glint layer covers are drawn glinted (then the engine draws that layer)
+            boolean matched = false;
+            for (long[] t : TRIMS) {
+                long base = t[6] + t[1];
+                int stride = (int) t[7], quads = (int) (t[2] / 4);
+                for (int q = 0; q < quads; ) {
+                    boolean g = GLINTED.contains(posKey(base + (long) q * 4 * stride + t[8]));
+                    int run = q + 1;
+                    while (run < quads && GLINTED.contains(posKey(base + (long) run * 4 * stride + t[8])) == g) run++;
+                    DRAWS.add(new long[] {t[0], t[1] + (long) q * 4 * stride, (run - q) * 4L, t[3], t[4], t[5] | (g ? 16 : 0)});
+                    matched |= g;
+                    q = run;
+                }
+            }
+            if (matched) CLAIMED.addAll(glints);
             frame = preparedFrame;
         } catch (Throwable t) {
             CLAIMED.clear();
@@ -123,6 +164,20 @@ public final class EntityDraws {
                 Mtl.LOG.warn("metal189: entities in engine failed (left to Minecraft)", t);
             }
         }
+    }
+
+    /** A vertex's position (3 floats at a native address), as a key. */
+    private static long posKey(long at) {
+        java.lang.foreign.MemorySegment m = java.lang.foreign.MemorySegment.ofAddress(at).reinterpret(12);
+        return ((long) m.get(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0) * 31L
+                + m.get(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 4)) * 31L + m.get(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 8);
+    }
+
+    /** The byte offset of a vertex format's position (3 floats), or -1. */
+    private static int positionOffset(VertexFormat vf) {
+        for (VertexFormatElement e : vf.getElements())
+            if (e.name().equals("Position")) return e.format().name().equals("RGB32_FLOAT") ? e.offset() : -1;
+        return -1;
     }
 
     /** The lowest vertex a draw with its own (CPU-visible) index buffer uses, or -1. */
@@ -161,7 +216,8 @@ public final class EntityDraws {
     /**
      * Entity render types the engine draws, as its draw flags: solid (0) and alpha-tested (1); decals
      * over the model's surface (8: blended, 9: alpha-tested), which Minecraft draws depth-equal;
-     * enchanted armor (16: armor glint) and solid enchanted models (32: item glint). -1: Minecraft's.
+     * enchanted armor (16: armor glint) and solid enchanted models (32: item glint); TRIM_GLINT the glint
+     * Minecraft draws over enchanted trims. -1: Minecraft's.
      */
     private static int kind(String name) {
         Integer k = KINDS.get(name);
@@ -171,6 +227,7 @@ public final class EntityDraws {
             case "armor_trim", "armor_trim_decal" -> 9;
             case "armor_cutout_no_cull_glint" -> 1 | 16;
             case "entity_solid_glint" -> 32;
+            case "trimmed_armor_glint" -> TRIM_GLINT;
             default -> -1;
         };
         if (v < 0 && !name.contains("glint") && !name.contains("translucent") && !name.contains("emissive") && !name.contains("outline")

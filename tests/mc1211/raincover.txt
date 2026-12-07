@@ -1,0 +1,33 @@
+# Rain under cover: water (left) and stone (right), the far half under a glass roof. Ripples, wet ground and puddles stop under the glass, as the rain does
+sleep 2
+config shaders true
+world raincover 42 flat
+waitWorld
+fly
+cmd /gamerule doDaylightCycle false
+cmd /gamerule doMobSpawning false
+cmd /time set 6000
+cmd /fill -10 -63 -2 -1 -61 24 minecraft:water
+cmd /fill 1 -61 -2 10 -61 24 minecraft:stone
+cmd /fill -11 -57 10 11 -57 24 minecraft:glass
+cmd /fill -11 -60 10 -11 -58 10 minecraft:glass
+cmd /fill 11 -60 10 11 -58 10 minecraft:glass
+cmd /tp @p 0 -58.6 0 0 16
+hud off
+sleep 6
+config rtReflections true
+cmd /tp @p 0 -46 10 0 90
+sleep 3
+capture top-dry
+cmd /weather rain
+sleep 40
+capture top-rain
+cmd /tp @p -5 -59.2 5 0 28
+sleep 4
+capture water
+cmd /tp @p 5 -58.4 5 0 32
+sleep 4
+capture stone
+cmd /weather clear
+sleep 1
+quit

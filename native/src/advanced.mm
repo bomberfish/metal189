@@ -14,6 +14,7 @@
 #import "gpu_profiler.h"
 #import "resources.h"
 #include <cmath>
+#include <vector>
 
 namespace m189 {
 extern int g_optAdvDebug;
@@ -37,6 +38,35 @@ static int g_pbrNormal = 0, g_pbrSpecular = 0;
 void advancedSetPbr(int normalTex, int specularTex) {
     g_pbrNormal = normalTex;
     g_pbrSpecular = specularTex;
+}
+
+// The rain heightmap (advanced.h), read by the shaders' rainCover. Rewritten in place: it changes
+// a few columns at a time, so a frame in flight reading a mix of old and new does no harm.
+static id<MTLTexture> g_rainMap = nil;
+
+static id<MTLTexture> rainMap() {
+    if (!g_rainMap) {
+        MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Sint
+                                                                                     width:kRainMapSize height:kRainMapSize
+                                                                                 mipmapped:NO];
+        d.storageMode = MTLStorageModeShared;
+        d.usage = MTLTextureUsageShaderRead;
+        g_rainMap = [device() newTextureWithDescriptor:d];
+        g_rainMap.label = @"rain heightmap";
+        advancedSetRainMap(nullptr);
+    }
+    return g_rainMap;
+}
+
+void advancedSetRainMap(const int16_t* heights) {
+    if (!rainMap()) return;
+    static std::vector<int16_t> none;
+    if (!heights) {
+        none.assign((size_t)kRainMapSize * kRainMapSize, kRainUnknown);
+        heights = none.data();
+    }
+    [g_rainMap replaceRegion:MTLRegionMake2D(0, 0, kRainMapSize, kRainMapSize) mipmapLevel:0
+                   withBytes:heights bytesPerRow:kRainMapSize * sizeof(int16_t)];
 }
 
 void advancedSetParam(int key, int value) {
@@ -1278,6 +1308,7 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
         bool pbr = (features & ADV_PBR) != 0;
         [e setFragmentTexture:pbr ? pbrN->tex : (atlas ? atlas->tex : nil) atIndex:1];
         [e setFragmentTexture:pbr ? pbrS->tex : (atlas ? atlas->tex : nil) atIndex:2];
+        [e setFragmentTexture:rainMap() atIndex:3];
         // the eye in the space the section offsets are in
         simd_float4 eyeH = simd_mul(simd_inverse(w.view), simd_make_float4(0, 0, 0, 1));
         simd_float3 eyeOff = simd_make_float3(eyeH.x / eyeH.w, eyeH.y / eyeH.w, eyeH.z / eyeH.w);
@@ -1860,6 +1891,7 @@ void advancedRender(M4Cmd* cb, const AdvWorld& w, id<MTLTexture> color, id<MTLTe
         [e setFragmentTexture:(features & ADV_GLASS_SHADOW) ? S.glassDepth : S.t.linZ atIndex:15];
         [e setFragmentTexture:(features & ADV_GLASS_SHADOW) ? S.glassColor : S.t.linZ atIndex:16];
         if (vox.light) [e setFragmentTexture:vox.light atIndex:17];
+        [e setFragmentTexture:rainMap() atIndex:19];
         TexEntry* atlas = texture(w.atlasTex);
         if (atlas && atlas->tex) [e setFragmentTexture:atlas->tex atIndex:0];
         const uint32_t* sp = w.layerSampler[3];

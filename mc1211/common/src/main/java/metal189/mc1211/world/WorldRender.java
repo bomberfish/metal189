@@ -21,6 +21,10 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.FogType;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.Heightmap;
+import metal189.world.RainMap;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 
@@ -38,6 +42,7 @@ public final class WorldRender {
     private static int[] ids = new int[4096];
     private static float[] offsets = new float[4096 * 3];
     private static final int[] SAMPLERS = new int[32];
+    private static final RainMap RAIN_MAP = new RainMap();
     private static final float[] FOG = new float[6];
     private static boolean drawn;
     /**
@@ -95,6 +100,7 @@ public final class WorldRender {
         Terrain.drain();
         long t2 = System.nanoTime();
         writeEnv(mc, camera, gameRenderer, viewRotation, projection, partialTick);
+        updateRainMap(mc.level, camera.getPosition());
         int count = visibleSections(mc, camera.getPosition(), viewRotation, projection);
         FOG[0] = RenderSystem.getShaderFogStart();
         FOG[1] = RenderSystem.getShaderFogEnd();
@@ -213,6 +219,20 @@ public final class WorldRender {
     }
 
     /** The engine's EnvCmd (commands.h). */
+    /** Minecraft's rain heightmap around the camera, for the engine (RainMap). */
+    private static void updateRainMap(ClientLevel level, Vec3 cam) {
+        if (level == null) return;
+        short[] h = RAIN_MAP.update(level, (int) Math.floor(cam.x), (int) Math.floor(cam.z), (cx, cz, out) -> {
+            LevelChunk c = level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
+            if (c == null) return false;
+            Heightmap hm = c.getOrCreateHeightmapUnprimed(Heightmap.Types.MOTION_BLOCKING);
+            for (int z = 0; z < 16; z++)
+                for (int x = 0; x < 16; x++) out[z * 16 + x] = hm.getFirstAvailable(x, z);
+            return true;
+        });
+        if (h != null) Natives.setRainMap(h);
+    }
+
     private static void writeEnv(Minecraft mc, Camera camera, GameRenderer gameRenderer, Matrix4f viewRotation, Matrix4f projection,
                                  float pt) {
         float[] m = new float[16];

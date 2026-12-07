@@ -234,19 +234,41 @@ static float puddleDepth(float2 xz, float g) {
     return saturate((n - t) / 0.08);
 }
 
-// Where puddles can be: open (sky light), level ground, rain puddles on, in the Overworld; not water, lava or foliage.
-static float puddleAt(constant AdvFrame& fr, float3 worldAbs, float nWorldY, float skyLight, uint material) {
+// Under cover from the rain (1) or out in it (0), by Minecraft's rain heightmap (advanced.h
+// advancedSetRainMap: the height rain falls to in each column, at absolute xz mod 256), for a
+// surface facing nWorld: a wall is in the rain where the column in front of it is (sky light
+// alone would put rain under glass). The four nearest columns are blended, so a roof's edge is
+// soft; out of the map's reach, or where it is unknown, the sky is taken to be open.
+static float rainCover(constant AdvFrame& fr, texture2d<short, access::read> map, float3 worldAbs, float3 nWorld) {
+    float2 rel = worldAbs.xz - fr.camera.xz;
+    float reach = 1.0 - smoothstep(100.0, 112.0, max(abs(rel.x), abs(rel.y)));
+    if (reach <= 0.0) return 0.0;
+    float2 p = worldAbs.xz + nWorld.xz * 0.5 - 0.5;
+    float2 i = floor(p), f = p - i;
+    float y = worldAbs.y + 0.6;   // a surface's own column: the height is the block above it
+    float c[4];
+    for (int k = 0; k < 4; k++) {
+        int2 q = (int2(i) + int2(k & 1, k >> 1)) & 255;
+        c[k] = float(map.read(uint2(q)).r) > y ? 1.0 : 0.0;
+    }
+    return mix(mix(c[0], c[1], f.x), mix(c[2], c[3], f.x), f.y) * reach;
+}
+
+// Where puddles can be: open (sky light, not under cover), level ground, rain puddles on, in the
+// Overworld; not water, lava or foliage.
+static float puddleAt(constant AdvFrame& fr, float3 worldAbs, float nWorldY, float skyLight, float cover, uint material) {
     float g = fr.jitter.z;
     if (g < 0.01 || fr.tune[14].y < 0.5 || fr.tune[14].x <= 0.0 || fr.flags.y != 0 || material == 2 || material == 7 || isFoliage(material))
         return 0.0;
-    float open = smoothstep(0.85, 0.95, skyLight) * smoothstep(0.9, 0.99, nWorldY);
+    float open = smoothstep(0.85, 0.95, skyLight) * smoothstep(0.9, 0.99, nWorldY) * smoothstep(0.6, 0.1, cover);
     return open > 0.0 ? open * puddleDepth(worldAbs.xz, g) : 0.0;
 }
 
 fragment GBufferOut gbuf_terrain_fragment(GTerrainOut in [[stage_in]], bool front [[front_facing]],
                                           constant AdvFrame& fr [[buffer(1)]],
                                           texture2d<float> atlas [[texture(0)]], sampler s [[sampler(0)]],
-                                          texture2d<float> nAtlas [[texture(1)]], texture2d<float> sAtlas [[texture(2)]]) {
+                                          texture2d<float> nAtlas [[texture(1)]], texture2d<float> sAtlas [[texture(2)]],
+                                          texture2d<short, access::read> rainMap [[texture(3)]]) {
     float2 dx = dfdx(in.uv), dy = dfdy(in.uv);
     float2 uv = in.uv;
     bool pbrOn = (fr.flags.x & ADV_PBR) != 0;
@@ -330,12 +352,15 @@ fragment GBufferOut gbuf_terrain_fragment(GTerrainOut in [[stage_in]], bool fron
             }
         }
     }
-    // a puddle: a still water surface over the block, flat (no normal map) but for rain's ripples
-    {
+    // a puddle: a still water surface over the block, flat (no normal map) but for rain's ripples.
+    // Under cover from the rain (spec.w, for the light pass's wetness): neither.
+    if (fr.jitter.z > 0.01 || fr.params.y > 0.01) {
         float3 nGeoView = front ? in.normalView : -in.normalView;
         float3 nGeo = (fr.invView * float4(nGeoView, 0.0)).xyz;
         float3 wpAbs = (fr.invView * float4(in.eyePos, 1.0)).xyz + fr.camera.xyz;
-        float d = puddleAt(fr, wpAbs, nGeo.y, lm.y, in.material);
+        float cover = rainCover(fr, rainMap, wpAbs, nGeo);
+        o.spec.w = cover;
+        float d = puddleAt(fr, wpAbs, nGeo.y, lm.y, cover, in.material);
         if (d > 0.0) {
             float3 nw = float3(0, 1, 0);
             if (fr.params.y > 0.01) {
@@ -2674,9 +2699,10 @@ static Surface surfaceAt(constant AdvFrame& fr, float4 alb, float4 spm, float ro
     }
     // fr.jitter.z: the ground's wetness, which lags the rain (it soaks in, then dries)
     if (fr.jitter.z > 0.01 && WET_TUNE.x > 0.0 && fr.flags.y == 0 && !isFoliage(material) && material != 2 && material != 7) {
-        float exposed = smoothstep(0.8, 0.97, skyLight);
+        float cover = spm.w;   // under cover from the rain (the G-buffer's rainCover)
+        float exposed = smoothstep(0.8, 0.97, skyLight) * (1.0 - cover);
         // the G-buffer flattened a puddle's normal (ripples aside), so its depth is found again here
-        float puddle = puddleAt(fr, world + fr.camera.xyz, max(nWorld.y, 0.995 * step(0.9, nWorld.y)), skyLight, material);
+        float puddle = puddleAt(fr, world + fr.camera.xyz, max(nWorld.y, 0.995 * step(0.9, nWorld.y)), skyLight, cover, material);
         float wet = saturate(fr.jitter.z * exposed * WET_TUNE.x);
         float porous = spm.z > 0.5 && spm.y < 0.26 ? spm.y * 4.0 : 0.6;
         s.albedo *= mix(1.0, 0.55, wet * porous);
@@ -3527,7 +3553,8 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], bool front [[front_faci
                                device const RtEntDraw* entD [[buffer(14), function_constant(ac_rt)]],
                                device const RtEntTex* entT [[buffer(15), function_constant(ac_rt)]],
                                sampler pointS [[sampler(3), function_constant(ac_rt)]],
-                               texture2d<float> cloudMap [[texture(8)]]) {
+                               texture2d<float> cloudMap [[texture(8)]],
+                               texture2d<short, access::read> rainMap [[texture(19)]]) {
     float4 t = atlas.sample(s, in.uv);
     float3 n = front ? in.normalView : -in.normalView;
     float3 v = normalize(-in.eye);
@@ -3573,6 +3600,7 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], bool front [[front_faci
     if ((wflags & WF_RAIN_RIPPLES) && top && fr.params.y > 0.01 && fr.fog.w < 0.5)
         slope += (WATER_WAVES.w > 0.5 ? rainRipplesPixel(xzRaw, time, WATER_WAVES.w) : rainRipples(xzRaw, time)) *
                  fr.params.y * smoothstep(0.8, 0.97, in.lm.y) *
+                 (1.0 - rainCover(fr, rainMap, in.world + fr.camera.xyz, nWorld)) *   // not under glass
                  saturate(1.0 - dist / 48.0);   // fine detail: none far away
     float3 nw = top ? normalize(float3(-slope.x, 1.0, -slope.y)) * up.y : nWorld;
     float variance = wv.variance * atten * atten;
